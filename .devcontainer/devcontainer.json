@@ -2,13 +2,7 @@
   "name": "epub",
   "image": "ghcr.io/publira/base-images/publira-dev:2026.12.12@sha256:a51fdc53a72e0ea5709548bc69076aa3a719a2abffddb46f67d961b410782b74",
   "features": {
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0.5": {},
-    "ghcr.io/devcontainers/features/java:1.8.3": {
-      "version": "25.0.4",
-      "jdkDistro": "tem",
-      "installMaven": false,
-      "installGradle": false
-    }
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0.5": {}
   },
   "mounts": [
     "source=epub-claude-${devcontainerId},target=/home/vscode/.claude,type=volume",

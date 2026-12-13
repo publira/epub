@@ -71,8 +71,8 @@ Validate a generated publication with the official W3C EPUBCheck tool:
 ./scripts/run-epubcheck.sh path/to/book.epub
 ```
 
-The script requires Java 11 or newer and caches EPUBCheck under `.tools/`.
-The development container includes Temurin Java 25.0.4.
+The script caches EPUBCheck under `.tools/`. To run it locally, install Java 11 or
+newer and make `java` available on your `PATH`. CI installs Java for EPUBCheck.
 
 ## License
 
