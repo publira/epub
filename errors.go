@@ -34,6 +34,8 @@ var (
 	ErrNilPage = errors.New("page is nil")
 	// ErrEmptyAssetID is returned when page asset id is empty.
 	ErrEmptyAssetID = errors.New("asset id is empty")
+	// ErrInvalidTOC is returned when an explicit table of contents cannot be encoded.
+	ErrInvalidTOC = errors.New("invalid table of contents")
 	// ErrInvalidSpread is returned when page spread is unsupported.
 	ErrInvalidSpread = errors.New("spread must be one of left, right, center, none")
 	// ErrEmptyAssetPath is returned when asset href/path is empty.
@@ -80,6 +82,20 @@ type FixedLayoutRequiredError struct {
 
 func (e *FixedLayoutRequiredError) Error() string {
 	return fmt.Sprintf("an explicit viewport requires a pre-paginated document: got %s", e.Layout)
+}
+
+// InvalidTOCError describes an explicit table of contents entry that [Encode] rejected.
+type InvalidTOCError struct {
+	Title  string
+	Reason string
+}
+
+func (e *InvalidTOCError) Error() string {
+	return fmt.Sprintf("invalid table of contents entry %q: %s", e.Title, e.Reason)
+}
+
+func (e *InvalidTOCError) Is(target error) bool {
+	return target == ErrInvalidTOC
 }
 
 // SpineUnknownIDRefError is returned when a spine itemref points to an unknown manifest ID.

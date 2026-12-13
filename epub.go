@@ -37,6 +37,12 @@ type Document struct {
 	Pages      []*Page
 	Assets     map[string]*Asset
 	Warnings   []string
+	// TOC is the chapter navigation tree. An empty TOC makes [Encode]
+	// generate one entry per page, using [Page.Title] or a page number.
+	TOC []TOCEntry
+
+	sourceNav string
+	sourceNCX string
 }
 
 // Metadata represents the values [Decode] and [Encode] support in an OPF
@@ -535,7 +541,7 @@ type Page struct {
 	Order   int
 	AssetID string
 	Href    string
-	// Title is the optional label used by EPUB navigation documents.
+	// Title is the optional label used by automatic navigation and landmarks.
 	Title string
 	// Width and Height are the dimensions of the page viewport in pixels.
 	Width  int

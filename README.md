@@ -63,6 +63,38 @@ non-cover page with dimensions, or the cover in a cover-only publication.
 The existing `doc.AddPageWithAsset` and `doc.SetCover` methods continue to use
 the original image dimensions as the page viewport.
 
+## Chapter navigation
+
+Set `Document.TOC` to add named chapter links to an image-based publication.
+Use the pages returned by `AddPageWithAsset` as targets.
+
+```go
+doc.TOC = []epub.TOCEntry{
+	{Title: "第一話", Page: firstPage},
+	{Title: "第二話", Page: secondPage, Children: []epub.TOCEntry{
+		{Title: "幕間", Page: interludePage},
+	}},
+}
+```
+
+List entries in spine order, including children before the next sibling.
+Entries can share a title or target page. Titles are trimmed at their edges.
+A nil page creates a heading if the entry has children. In legacy NCX, the
+heading links to its first descendant target. An optional fragment identifies a
+location within a target page. Encoding validates the page reference and spine
+order and returns `ErrInvalidTOC` for invalid entries. Fragment identifiers are
+passed through to the reading system.
+
+An empty TOC generates the usual one-entry-per-page navigation. An explicit TOC
+leaves both the spine and navigation landmarks as supplied by the document.
+Use `WithLegacyTOC()` to include the same table of contents in NCX.
+
+Decoding reads the EPUB navigation document first and falls back to the NCX
+referenced by the spine if there are no usable XHTML entries. It preserves
+labels, nesting, target pages, fragments, and source order. A missing, external,
+or non-spine link is omitted if it has no usable children. If it has usable
+children and a title, it becomes an unlinked heading.
+
 ## Demo CLI
 
 The CLI lives under [cmd/epub](cmd/epub) and has its own documentation:
