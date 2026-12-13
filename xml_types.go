@@ -5,6 +5,7 @@ package epub
 import (
 	"encoding/xml"
 	"strconv"
+	"strings"
 )
 
 type containerXML struct {
@@ -75,6 +76,13 @@ type packageMetadata struct {
 	Languages   []dcElement    `xml:"language"`
 	Creators    []dcElement    `xml:"creator"`
 	Meta        []metadataMeta `xml:"meta"`
+
+	Publishers   []string `xml:"http://purl.org/dc/elements/1.1/ publisher"`
+	Descriptions []string `xml:"http://purl.org/dc/elements/1.1/ description"`
+	Subjects     []string `xml:"http://purl.org/dc/elements/1.1/ subject"`
+	Rights       []string `xml:"http://purl.org/dc/elements/1.1/ rights"`
+	Contributors []string `xml:"http://purl.org/dc/elements/1.1/ contributor"`
+	Dates        []string `xml:"http://purl.org/dc/elements/1.1/ date"`
 }
 
 func (m packageMetadata) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
@@ -105,12 +113,39 @@ func (m packageMetadata) MarshalXML(e *xml.Encoder, start xml.StartElement) erro
 			return err
 		}
 	}
+	for _, field := range []struct {
+		name   string
+		values []string
+	}{
+		{"dc:publisher", m.Publishers},
+		{"dc:description", m.Descriptions},
+		{"dc:subject", m.Subjects},
+		{"dc:rights", m.Rights},
+		{"dc:contributor", m.Contributors},
+		{"dc:date", m.Dates},
+	} {
+		for _, value := range field.values {
+			if err := e.EncodeElement(value, xml.StartElement{Name: xml.Name{Local: field.name}}); err != nil {
+				return err
+			}
+		}
+	}
 	for _, meta := range m.Meta {
 		if err := e.EncodeElement(meta, xml.StartElement{Name: xml.Name{Local: "meta"}}); err != nil {
 			return err
 		}
 	}
 	return e.EncodeToken(start.End())
+}
+
+func nonBlankDCValues(values []string) []string {
+	var result []string
+	for _, value := range values {
+		if strings.Trim(value, " \t\n\r\f") != "" {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func encodeDCElement(e *xml.Encoder, name string, dc dcElement) error {

@@ -110,6 +110,10 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	if titleID != "" {
 		titleFileAs = fileAsByRefines["#"+titleID]
 	}
+	var publicationDate string
+	if dates := nonBlankDCValues(pkg.Metadata.Dates); len(dates) > 0 {
+		publicationDate = dates[0]
+	}
 
 	doc := &Document{
 		Metadata: Metadata{
@@ -125,6 +129,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 			BookType:             parseMetaContentByName(pkg.Metadata.Meta, "book-type"),
 			EBPAJGuideVersion:    parseMetaValueByProperty(pkg.Metadata.Meta, "ebpaj:guide-version"),
 			KADOKAWAVersion:      parseMetaValueByProperty(pkg.Metadata.Meta, "kadokawa:version"),
+			Publishers:           nonBlankDCValues(pkg.Metadata.Publishers),
+			Descriptions:         nonBlankDCValues(pkg.Metadata.Descriptions),
+			Subjects:             nonBlankDCValues(pkg.Metadata.Subjects),
+			Rights:               nonBlankDCValues(pkg.Metadata.Rights),
+			Contributors:         nonBlankDCValues(pkg.Metadata.Contributors),
+			PublicationDate:      publicationDate,
 		},
 		Title:      title,
 		Identifier: identifier,
