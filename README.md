@@ -51,6 +51,18 @@ For full API details and examples, see:
 
 - https://pkg.go.dev/github.com/publira/epub
 
+## Uniform fixed-layout image pages
+
+Set the document layout to `epub.LayoutPrePaginated` and pass the same viewport
+dimensions in pixels to `doc.AddPageWithAssetViewport` for each body page and
+`doc.SetCoverWithViewport` for the cover. These methods center each image and
+scale it to fit the viewport while keeping its aspect ratio. The EPUB stores
+the original image bytes, and its publication resolution comes from the first
+non-cover page with dimensions, or the cover in a cover-only publication.
+
+The existing `doc.AddPageWithAsset` and `doc.SetCover` methods continue to use
+the original image dimensions as the page viewport.
+
 ## Demo CLI
 
 The CLI lives under [cmd/epub](cmd/epub) and has its own documentation:

@@ -20,7 +20,7 @@ var (
 	ErrManifestMissing = errors.New("OPF manifest is missing")
 	// ErrSpineMissing is returned when OPF spine is not present.
 	ErrSpineMissing = errors.New("OPF spine is missing")
-	// ErrInvalidViewport is returned when viewport meta cannot be parsed.
+	// ErrInvalidViewport is returned when viewport metadata cannot be parsed or explicit viewport dimensions are invalid.
 	ErrInvalidViewport = errors.New("invalid viewport meta")
 	// ErrAssetNotFound is returned when an asset cannot be resolved from the current document.
 	ErrAssetNotFound = errors.New("asset not found")
@@ -56,6 +56,31 @@ var (
 	errInvalidImageNaming     = errors.New("image path must follow item/image/p-000.(jpg|png) format")
 	errInvalidDirectoryLayout = errors.New("asset path must be under item/xhtml, item/image, or item/style")
 )
+
+// InvalidViewportDimensionsError is returned when explicit viewport dimensions
+// are outside the supported positive 32-bit range.
+type InvalidViewportDimensionsError struct {
+	Width  int
+	Height int
+}
+
+func (e *InvalidViewportDimensionsError) Error() string {
+	return fmt.Sprintf("invalid viewport dimensions %dx%d: each dimension must be between 1 and 2147483647", e.Width, e.Height)
+}
+
+func (e *InvalidViewportDimensionsError) Is(target error) bool {
+	return target == ErrInvalidViewport
+}
+
+// FixedLayoutRequiredError is returned when an explicit viewport is requested
+// for a document whose layout is not [LayoutPrePaginated].
+type FixedLayoutRequiredError struct {
+	Layout LayoutType
+}
+
+func (e *FixedLayoutRequiredError) Error() string {
+	return fmt.Sprintf("an explicit viewport requires a pre-paginated document: got %s", e.Layout)
+}
 
 // SpineUnknownIDRefError is returned when a spine itemref points to an unknown manifest ID.
 type SpineUnknownIDRefError struct {
