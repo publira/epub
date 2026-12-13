@@ -101,7 +101,8 @@ go run ./cmd/epub build-images -out testdata/out.epub -title "EPUBCheck test" -d
 ./scripts/run-epubcheck.sh testdata/out.epub
 ```
 
-The script needs Java 11 or newer; the development container ships Temurin Java 25.
+To run the script locally, install Java 11 or newer and make `java` available on
+your `PATH`. CI installs Java for its EPUBCheck step.
 
 ## CI and tooling versions
 
@@ -119,9 +120,8 @@ When editing it, keep the conventions already in place:
   version, or Renovate stops seeing it.
 - Renovate configuration is inherited from `publira/.github`; repository-specific rules go
   in `.github/renovate.json5`, not in a copy of the shared preset.
-- `.devcontainer/devcontainer.json` pins the Publira development image by digest and adds
-  the Temurin Java feature EPUBCheck needs. Keep the readable tag before `@sha256:`, and
-  keep Java as long as the EPUBCheck step exists.
+- `.devcontainer/devcontainer.json` pins the Publira development image by digest.
+  Keep the readable tag before `@sha256:`.
 
 ## Skill packages
 
