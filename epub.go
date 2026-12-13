@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net/http"
 	"path"
 	"strings"
@@ -255,13 +256,44 @@ func (d *Document) AddAsset(mimeType string, r io.ReaderAt, size int64) (string,
 // behavior consistent across readers (including Apple Books).
 // If page creation fails after asset registration, created assets are rolled back.
 func (d *Document) AddPageWithAsset(r io.ReaderAt, size int64, spread string) (*Page, *Asset, error) {
-	return d.addPageWithAsset(r, size, spread, PageTypeStandard)
+	return d.addPageWithAsset(r, size, spread, PageTypeStandard, image.Point{})
 }
 
-func (d *Document) addPageWithAsset(r io.ReaderAt, size int64, spread string, pageType PageType) (*Page, *Asset, error) {
+// AddPageWithAssetViewport is like [Document.AddPageWithAsset] with an explicit
+// viewport for a document using [LayoutPrePaginated]. Width and height must
+// each be between 1 and 2147483647 pixels. The wrapper centers the original
+// image inside the viewport and fits it while preserving its aspect ratio.
+// Use the same dimensions for every image page and [Document.SetCoverWithViewport]
+// to create a uniform fixed-layout publication.
+func (d *Document) AddPageWithAssetViewport(r io.ReaderAt, size int64, width, height int, spread string) (*Page, *Asset, error) {
+	viewport := image.Pt(width, height)
+	if err := d.validateFixedLayoutViewport(viewport); err != nil {
+		return nil, nil, err
+	}
+	return d.addPageWithAsset(r, size, spread, PageTypeStandard, viewport)
+}
+
+func (d *Document) validateFixedLayoutViewport(viewport image.Point) error {
+	if d == nil {
+		return ErrNilDocument
+	}
+	if !d.IsPrePaginated() {
+		return &FixedLayoutRequiredError{Layout: d.Layout}
+	}
+	if viewport.X <= 0 || viewport.Y <= 0 || viewport.X > math.MaxInt32 || viewport.Y > math.MaxInt32 {
+		return &InvalidViewportDimensionsError{Width: viewport.X, Height: viewport.Y}
+	}
+	return nil
+}
+
+func (d *Document) addPageWithAsset(r io.ReaderAt, size int64, spread string, pageType PageType, viewport image.Point) (*Page, *Asset, error) {
 	mimeType, width, height, err := detectAssetMeta(r, size)
 	if err != nil {
 		return nil, nil, err
+	}
+	explicitViewport := viewport != (image.Point{})
+	if !explicitViewport {
+		viewport = image.Pt(width, height)
 	}
 
 	assetHref, asset, err := d.AddAsset(mimeType, r, size)
@@ -269,13 +301,13 @@ func (d *Document) addPageWithAsset(r io.ReaderAt, size int64, spread string, pa
 		return nil, nil, err
 	}
 
-	xhtmlHref, xhtmlAsset, err := d.addXHTMLPageAsset(assetHref, asset.ID, width, height, pageType)
+	xhtmlHref, xhtmlAsset, err := d.addXHTMLPageAsset(assetHref, asset.ID, viewport, explicitViewport, pageType)
 	if err != nil {
 		delete(d.Assets, assetHref)
 		return nil, nil, err
 	}
 
-	page, err := d.AddPage(width, height, spread)
+	page, err := d.AddPage(viewport.X, viewport.Y, spread)
 	if err != nil {
 		delete(d.Assets, xhtmlHref)
 		delete(d.Assets, assetHref)
@@ -292,7 +324,22 @@ func (d *Document) addPageWithAsset(r io.ReaderAt, size int64, spread string, pa
 // in both the metadata (properties="cover-image") and the spine (PageTypeCover).
 // The cover page is inserted at the beginning of Pages (Order 0).
 func (d *Document) SetCover(r io.ReaderAt, size int64) (*Page, *Asset, error) {
-	page, asset, err := d.addPageWithAsset(r, size, "center", PageTypeCover)
+	return d.setCover(r, size, image.Point{})
+}
+
+// SetCoverWithViewport is like [Document.SetCover] with an explicit viewport.
+// It uses the same layout, dimension, and image-fitting rules as
+// [Document.AddPageWithAssetViewport].
+func (d *Document) SetCoverWithViewport(r io.ReaderAt, size int64, width, height int) (*Page, *Asset, error) {
+	viewport := image.Pt(width, height)
+	if err := d.validateFixedLayoutViewport(viewport); err != nil {
+		return nil, nil, err
+	}
+	return d.setCover(r, size, viewport)
+}
+
+func (d *Document) setCover(r io.ReaderAt, size int64, viewport image.Point) (*Page, *Asset, error) {
+	page, asset, err := d.addPageWithAsset(r, size, "center", PageTypeCover, viewport)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -312,7 +359,7 @@ func (d *Document) SetCover(r io.ReaderAt, size int64) (*Page, *Asset, error) {
 	return page, asset, nil
 }
 
-func (d *Document) addXHTMLPageAsset(imageHref, imageID string, width, height int, pageType PageType) (string, *Asset, error) {
+func (d *Document) addXHTMLPageAsset(imageHref, imageID string, viewport image.Point, explicitViewport bool, pageType PageType) (string, *Asset, error) {
 	if d == nil {
 		return "", nil, ErrNilDocument
 	}
@@ -331,7 +378,7 @@ func (d *Document) addXHTMLPageAsset(imageHref, imageID string, width, height in
 	}
 
 	imgSrc := path.Clean(path.Join("..", path.Base(path.Dir(imageHref)), path.Base(imageHref)))
-	body, err := buildXHTMLPageWrapper(width, height, imgSrc, pageType)
+	body, err := buildXHTMLPageWrapper(viewport, explicitViewport, imgSrc, pageType)
 	if err != nil {
 		return "", nil, err
 	}
@@ -351,7 +398,15 @@ func (d *Document) addXHTMLPageAsset(imageHref, imageID string, width, height in
 	return xhtmlHref, asset, nil
 }
 
-func buildXHTMLPageWrapper(width, height int, imgSrc string, pageType PageType) ([]byte, error) {
+func buildXHTMLPageWrapper(viewport image.Point, explicitViewport bool, imgSrc string, pageType PageType) ([]byte, error) {
+	width, height := viewport.X, viewport.Y
+	pageImage := xhtmlSVGImage{Width: width, Height: height, Href: imgSrc}
+	if explicitViewport {
+		// This fits the raster's intrinsic aspect ratio inside the image element's
+		// rectangle. The outer SVG separately fits its canvas into the XHTML page.
+		pageImage.PreserveAspectRatio = "xMidYMid meet"
+	}
+
 	doc := xhtmlDocument{
 		XMLNS:     "http://www.w3.org/1999/xhtml",
 		XMLNSEpub: "http://www.idpf.org/2007/ops",
@@ -373,11 +428,7 @@ func buildXHTMLPageWrapper(width, height int, imgSrc string, pageType PageType) 
 				Height:              "100%",
 				ViewBox:             fmt.Sprintf("0 0 %d %d", width, height),
 				PreserveAspectRatio: "xMidYMid meet",
-				Image: xhtmlSVGImage{
-					Width:  width,
-					Height: height,
-					Href:   imgSrc,
-				},
+				Image:               pageImage,
 			},
 		},
 	}
@@ -485,7 +536,8 @@ type Page struct {
 	AssetID string
 	Href    string
 	// Title is the optional label used by EPUB navigation documents.
-	Title  string
+	Title string
+	// Width and Height are the dimensions of the page viewport in pixels.
 	Width  int
 	Height int
 	Spread string // "left", "right", "center", "none".

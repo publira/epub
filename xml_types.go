@@ -249,8 +249,7 @@ func (b xhtmlBody) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	return e.EncodeToken(start.End())
 }
 
-// xhtmlSVG wraps a page image in an SVG viewport. This makes the image's
-// intrinsic dimensions explicit and preserves page-fit in fixed-layout readers.
+// xhtmlSVG wraps a page image in a canvas that fits the XHTML viewport.
 type xhtmlSVG struct {
 	XMLName             xml.Name      `xml:"svg"`
 	XMLNS               string        `xml:"xmlns,attr"`
@@ -263,9 +262,10 @@ type xhtmlSVG struct {
 }
 
 type xhtmlSVGImage struct {
-	Width  int
-	Height int
-	Href   string
+	Width               int
+	Height              int
+	Href                string
+	PreserveAspectRatio string
 }
 
 func (i xhtmlSVGImage) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
@@ -274,6 +274,9 @@ func (i xhtmlSVGImage) MarshalXML(e *xml.Encoder, start xml.StartElement) error 
 		{Name: xml.Name{Local: "width"}, Value: strconv.Itoa(i.Width)},
 		{Name: xml.Name{Local: "height"}, Value: strconv.Itoa(i.Height)},
 		{Name: xml.Name{Local: "xlink:href"}, Value: i.Href},
+	}
+	if i.PreserveAspectRatio != "" {
+		start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: "preserveAspectRatio"}, Value: i.PreserveAspectRatio})
 	}
 	if err := e.EncodeToken(start); err != nil {
 		return err
