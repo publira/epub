@@ -292,28 +292,31 @@ type xhtmlDocument struct {
 	Body      xhtmlBody `xml:"body"`
 }
 
-// navLandmarkAnchor represents an <a> element in the navigation landmarks.
+// navAnchor represents a link or unlinked heading in the navigation document.
 // It uses a custom MarshalXML to emit the epub:type attribute with a prefixed
 // name (not a namespace URI) so the output is compatible with the parent
 // <html xmlns:epub="…"> declaration.
-type navLandmarkAnchor struct {
+type navAnchor struct {
 	EpubType string
 	Href     string
 	Text     string
 }
 
-func (a navLandmarkAnchor) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
-	start.Name = xml.Name{Local: "a"}
+func (a navAnchor) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	start.Name = xml.Name{Local: "span"}
 	if a.EpubType != "" {
 		start.Attr = append(start.Attr, xml.Attr{
 			Name:  xml.Name{Local: "epub:type"},
 			Value: a.EpubType,
 		})
 	}
-	start.Attr = append(start.Attr, xml.Attr{
-		Name:  xml.Name{Local: "href"},
-		Value: a.Href,
-	})
+	if a.Href != "" {
+		start.Name.Local = "a"
+		start.Attr = append(start.Attr, xml.Attr{
+			Name:  xml.Name{Local: "href"},
+			Value: a.Href,
+		})
+	}
 	if err := e.EncodeToken(start); err != nil {
 		return err
 	}
@@ -388,24 +391,20 @@ func (s navSection) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	if err := e.EncodeToken(hStart.End()); err != nil {
 		return err
 	}
-	olStart := xml.StartElement{Name: xml.Name{Local: "ol"}}
-	if err := e.EncodeToken(olStart); err != nil {
-		return err
-	}
-	for i := range s.Items {
-		if err := e.EncodeElement(s.Items[i], xml.StartElement{Name: xml.Name{Local: "li"}}); err != nil {
-			return err
-		}
-	}
-	if err := e.EncodeToken(olStart.End()); err != nil {
+	if err := e.EncodeElement(navList{Items: s.Items}, xml.StartElement{Name: xml.Name{Local: "ol"}}); err != nil {
 		return err
 	}
 	return e.EncodeToken(start.End())
 }
 
-// navListItem represents a <li> element wrapping an anchor.
+type navList struct {
+	Items []navListItem `xml:"li"`
+}
+
+// navListItem represents a label and its optional nested list.
 type navListItem struct {
-	Anchor navLandmarkAnchor
+	Anchor   navAnchor
+	Children []navListItem
 }
 
 func (li navListItem) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
@@ -413,8 +412,13 @@ func (li navListItem) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	if err := e.EncodeToken(start); err != nil {
 		return err
 	}
-	if err := e.EncodeElement(li.Anchor, xml.StartElement{Name: xml.Name{Local: "a"}}); err != nil {
+	if err := e.Encode(li.Anchor); err != nil {
 		return err
+	}
+	if len(li.Children) != 0 {
+		if err := e.EncodeElement(navList{Items: li.Children}, xml.StartElement{Name: xml.Name{Local: "ol"}}); err != nil {
+			return err
+		}
 	}
 	return e.EncodeToken(start.End())
 }
@@ -467,11 +471,12 @@ type ncxNavMap struct {
 }
 
 type ncxNavPoint struct {
-	XMLName   xml.Name    `xml:"navPoint"`
-	ID        string      `xml:"id,attr"`
-	PlayOrder int         `xml:"playOrder,attr"`
-	NavLabel  ncxNavLabel `xml:"navLabel"`
-	Content   ncxContent  `xml:"content"`
+	XMLName   xml.Name      `xml:"navPoint"`
+	ID        string        `xml:"id,attr"`
+	PlayOrder int           `xml:"playOrder,attr"`
+	NavLabel  ncxNavLabel   `xml:"navLabel"`
+	Content   ncxContent    `xml:"content"`
+	Children  []ncxNavPoint `xml:"navPoint"`
 }
 
 type ncxNavLabel struct {

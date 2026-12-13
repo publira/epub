@@ -7,8 +7,9 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,6 +93,22 @@ func Encode(w io.Writer, doc *Document, opts ...EncodeOption) error {
 		}
 	}
 
+	hrefsByID := make(map[string]string, len(doc.Assets))
+	for href, asset := range doc.Assets {
+		if asset == nil {
+			continue
+		}
+		if _, exists := hrefsByID[asset.ID]; exists {
+			hrefsByID[asset.ID] = ""
+		} else {
+			hrefsByID[asset.ID] = href
+		}
+	}
+	toc, err := resolveTOC(doc, hrefsByID)
+	if err != nil {
+		return err
+	}
+
 	zw := zip.NewWriter(w)
 
 	if err := writeMimetype(zw); err != nil {
@@ -100,7 +117,7 @@ func Encode(w io.Writer, doc *Document, opts ...EncodeOption) error {
 	if err := writeContainer(zw); err != nil {
 		return err
 	}
-	if err := writePackageAndAssets(zw, doc, cfg); err != nil {
+	if err := writePackageAndAssets(zw, doc, toc, hrefsByID, cfg); err != nil {
 		return err
 	}
 	return zw.Close()
@@ -136,36 +153,77 @@ func writeContainer(zw *zip.Writer) error {
 	return err
 }
 
-func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) error {
+// navigationOutput chooses an archive path and manifest ID for a generated
+// navigation resource. A decoded resource can be regenerated in place unless
+// its content is used as a spine page.
+func navigationOutput(doc *Document, source, id, ext string, hrefsByID map[string]string) (string, string) {
+	if asset := doc.Assets[source]; source != "" && asset != nil &&
+		hrefsByID[asset.ID] == source && !slices.ContainsFunc(doc.Pages, func(page *Page) bool {
+		return page.AssetID == asset.ID
+	}) {
+		return source, asset.ID
+	}
+	stem := "item/nav"
+	if id == "ncx" {
+		stem = "item/toc"
+	}
+	href := stem + ext
+	for i := 2; ; i++ {
+		if _, exists := doc.Assets[href]; !exists {
+			break
+		}
+		href = fmt.Sprintf("%s-%d%s", stem, i, ext)
+	}
+	baseID := id
+	for i := 2; ; i++ {
+		if _, exists := hrefsByID[id]; !exists {
+			break
+		}
+		id = fmt.Sprintf("%s-%d", baseID, i)
+	}
+	return href, id
+}
+
+func writePackageAndAssets(zw *zip.Writer, doc *Document, toc []resolvedTOCEntry, hrefsByID map[string]string, cfg encodeConfig) error {
 	metadata := doc.effectiveMetadata()
+
+	navPath, navID := navigationOutput(doc, doc.sourceNav, "nav", ".xhtml", hrefsByID)
+	var ncxPath, ncxID string
+	if cfg.generateLegacyTOC {
+		ncxPath, ncxID = navigationOutput(doc, doc.sourceNCX, "ncx", ".ncx", hrefsByID)
+	} else if asset := doc.Assets[doc.sourceNCX]; doc.sourceNCX != "" && asset != nil &&
+		!slices.ContainsFunc(doc.Pages, func(page *Page) bool { return page.AssetID == asset.ID }) {
+		// The decoded compatibility NCX is obsolete when writing XHTML alone.
+		ncxPath = doc.sourceNCX
+	}
 
 	assetPaths := make([]string, 0, len(doc.Assets))
 	for p := range doc.Assets {
-		assetPaths = append(assetPaths, p)
+		if p != navPath && p != ncxPath {
+			assetPaths = append(assetPaths, p)
+		}
 	}
 	sort.Strings(assetPaths)
 
 	identifier := normalizeIdentifier(metadata.Identifier)
 	identifierID := normalizeIdentifierID(metadata.IdentifierID)
-	navHref := "nav.xhtml"
 
 	coverAssetID := resolveCoverAssetID(doc, assetPaths)
 
-	opfDir := "item"
+	const opfPath = "item/standard.opf"
 	items := make([]manifestItem, 0, len(assetPaths)+2)
 	for _, p := range assetPaths {
 		a := doc.Assets[p]
-		href := p
-		if rel, err := filepath.Rel(opfDir, p); err == nil {
-			href = filepath.ToSlash(rel)
+		if a == nil || a.Open == nil {
+			return fmt.Errorf("asset %s has no Open function", p)
 		}
-		item := manifestItem{ID: a.ID, Href: href, MediaType: a.MimeType}
+		item := manifestItem{ID: a.ID, Href: publicationLink(opfPath, p, ""), MediaType: a.MimeType}
 		item.Properties = manifestProperties(a, coverAssetID)
 		items = append(items, item)
 	}
-	items = append(items, manifestItem{ID: "nav", Href: navHref, MediaType: "application/xhtml+xml", Properties: "nav"})
+	items = append(items, manifestItem{ID: navID, Href: publicationLink(opfPath, navPath, ""), MediaType: "application/xhtml+xml", Properties: "nav"})
 	if cfg.generateLegacyTOC {
-		items = append(items, manifestItem{ID: "ncx", Href: "toc.ncx", MediaType: "application/x-dtbncx+xml"})
+		items = append(items, manifestItem{ID: ncxID, Href: publicationLink(opfPath, ncxPath, ""), MediaType: "application/x-dtbncx+xml"})
 	}
 
 	spineItems := make([]spineItem, 0, len(doc.Pages))
@@ -251,11 +309,6 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 		}
 	}
 
-	spineTOC := ""
-	if cfg.generateLegacyTOC {
-		spineTOC = "ncx"
-	}
-
 	pkg := packageXML{
 		Version:          "3.0",
 		UniqueIdentifier: identifierID,
@@ -276,7 +329,7 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 		Manifest: packageManifest{Items: items},
 		Spine: packageSpine{
 			PageProgressionDirection: normalizeDirection(doc.Direction),
-			TOC:                      spineTOC,
+			TOC:                      ncxID,
 			Itemrefs:                 spineItems,
 		},
 	}
@@ -286,7 +339,7 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 		return err
 	}
 
-	w, err := zw.Create("item/standard.opf")
+	w, err := zw.Create(opfPath)
 	if err != nil {
 		return err
 	}
@@ -294,11 +347,11 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 		return err
 	}
 
-	nav, err := buildNavigationDocument(doc, coverAssetID)
+	nav, err := buildNavigationDocument(doc, toc, navPath, coverAssetID)
 	if err != nil {
 		return err
 	}
-	navW, err := zw.Create(filepath.ToSlash(filepath.Join(opfDir, navHref)))
+	navW, err := zw.Create(navPath)
 	if err != nil {
 		return err
 	}
@@ -307,11 +360,11 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 	}
 
 	if cfg.generateLegacyTOC {
-		ncx, err := buildLegacyNCX(doc, identifier)
+		ncx, err := buildLegacyNCX(metadata.Title, toc, ncxPath, identifier)
 		if err != nil {
 			return err
 		}
-		ncxW, err := zw.Create("item/toc.ncx")
+		ncxW, err := zw.Create(ncxPath)
 		if err != nil {
 			return err
 		}
@@ -322,9 +375,6 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, cfg encodeConfig) erro
 
 	for _, p := range assetPaths {
 		a := doc.Assets[p]
-		if a == nil || a.Open == nil {
-			return fmt.Errorf("asset %s has no Open function", p)
-		}
 		aw, err := zw.Create(p)
 		if err != nil {
 			return err
@@ -449,7 +499,7 @@ func resolveCoverPageHref(doc *Document, coverAssetID string) string {
 		if pg.Type == PageTypeCover {
 			href := strings.TrimSpace(pg.Href)
 			if href != "" {
-				return strings.TrimPrefix(href, "item/")
+				return href
 			}
 		}
 	}
@@ -459,7 +509,7 @@ func resolveCoverPageHref(doc *Document, coverAssetID string) string {
 		if pg.AssetID == wrapperID || pg.AssetID == coverAssetID {
 			href := strings.TrimSpace(pg.Href)
 			if href != "" {
-				return strings.TrimPrefix(href, "item/")
+				return href
 			}
 		}
 	}
@@ -475,34 +525,22 @@ func pageNavigationTitle(page *Page, ordinal int) string {
 	return fmt.Sprintf("Page %d", ordinal)
 }
 
-func buildNavigationDocument(doc *Document, coverAssetID string) (string, error) {
-	tocItems := make([]navListItem, 0, len(doc.Pages))
-	for i, pg := range doc.Pages {
-		href := strings.TrimSpace(pg.Href)
-		if href == "" {
-			if a, err := doc.GetAssetByPage(pg); err == nil && a != nil {
-				for p, asset := range doc.Assets {
-					if asset == a {
-						href = p
-						break
-					}
-				}
-			}
+func navigationList(toc []resolvedTOCEntry, navPath string) []navListItem {
+	items := make([]navListItem, 0, len(toc))
+	for _, entry := range toc {
+		href := ""
+		if entry.href != "" || len(entry.children) == 0 {
+			href = publicationLink(navPath, entry.href, entry.fragment)
 		}
-		href = strings.TrimPrefix(href, "item/")
-		if href == "" {
-			href = "#"
-		}
-		tocItems = append(tocItems, navListItem{
-			Anchor: navLandmarkAnchor{Href: href, Text: pageNavigationTitle(pg, i+1)},
+		items = append(items, navListItem{
+			Anchor:   navAnchor{Href: href, Text: entry.title},
+			Children: navigationList(entry.children, navPath),
 		})
 	}
-	if len(tocItems) == 0 {
-		tocItems = []navListItem{{Anchor: navLandmarkAnchor{Href: "#", Text: "Start"}}}
-	}
+	return items
+}
 
-	landmarks := buildLandmarkItems(doc, coverAssetID)
-
+func buildNavigationDocument(doc *Document, toc []resolvedTOCEntry, navPath, coverAssetID string) (string, error) {
 	navDoc := navDocument{
 		Head: navDocHead{Title: "Navigation"},
 		Sections: []navSection{
@@ -511,14 +549,14 @@ func buildNavigationDocument(doc *Document, coverAssetID string) (string, error)
 				ID:          "toc",
 				HeadingTag:  "h1",
 				HeadingText: "Navigation",
-				Items:       tocItems,
+				Items:       navigationList(toc, navPath),
 			},
 			{
 				EpubType:    "landmarks",
 				ID:          "landmarks",
 				HeadingTag:  "h2",
 				HeadingText: "Landmarks",
-				Items:       landmarks,
+				Items:       buildLandmarkItems(doc, navPath, coverAssetID),
 			},
 		},
 	}
@@ -533,7 +571,7 @@ func buildNavigationDocument(doc *Document, coverAssetID string) (string, error)
 // buildLandmarkItems turns the page-level structural semantic into EPUB
 // landmarks. Explicit page semantics win; compatibility fallbacks ensure every
 // generated document still has cover and bodymatter landmarks.
-func buildLandmarkItems(doc *Document, coverAssetID string) []navListItem {
+func buildLandmarkItems(doc *Document, navPath, coverAssetID string) []navListItem {
 	items := make([]navListItem, 0, len(doc.Pages)+2)
 	seen := make(map[string]struct{})
 	add := func(semantic, href, title string) {
@@ -544,11 +582,9 @@ func buildLandmarkItems(doc *Document, coverAssetID string) []navListItem {
 		if _, exists := seen[semantic]; exists {
 			return
 		}
-		if href = strings.TrimPrefix(strings.TrimSpace(href), "item/"); href == "" {
-			href = "#"
-		}
+		href = publicationLink(navPath, strings.TrimSpace(href), "")
 		seen[semantic] = struct{}{}
-		items = append(items, navListItem{Anchor: navLandmarkAnchor{EpubType: semantic, Href: href, Text: title}})
+		items = append(items, navListItem{Anchor: navAnchor{EpubType: semantic, Href: href, Text: title}})
 	}
 
 	for ordinal, page := range doc.Pages {
@@ -581,38 +617,49 @@ func buildLandmarkItems(doc *Document, coverAssetID string) []navListItem {
 	return items
 }
 
-func buildLegacyNCX(doc *Document, identifier string) (string, error) {
-	metadata := doc.effectiveMetadata()
-
-	navPoints := make([]ncxNavPoint, 0, len(doc.Pages))
-	for i, pg := range doc.Pages {
-		href := strings.TrimSpace(pg.Href)
-		href = strings.TrimPrefix(cleanOPFRef("item", href), "item/")
-		if href == "" {
-			href = "#"
+func buildLegacyNCX(title string, toc []resolvedTOCEntry, ncxPath, identifier string) (string, error) {
+	nextID := 0
+	playOrders := make(map[string]int)
+	maxDepth := 1
+	var buildPoints func([]resolvedTOCEntry, int) []ncxNavPoint
+	buildPoints = func(entries []resolvedTOCEntry, depth int) []ncxNavPoint {
+		if len(entries) == 0 {
+			return nil
 		}
-		navPoints = append(navPoints, ncxNavPoint{
-			ID:        fmt.Sprintf("navPoint-%d", i+1),
-			PlayOrder: i + 1,
-			NavLabel:  ncxNavLabel{Text: pageNavigationTitle(pg, i+1)},
-			Content:   ncxContent{Src: href},
-		})
+		maxDepth = max(maxDepth, depth)
+		points := make([]ncxNavPoint, 0, len(entries))
+		for _, entry := range entries {
+			target := entry
+			for target.href == "" && len(target.children) != 0 {
+				target = target.children[0]
+			}
+			src := publicationLink(ncxPath, target.href, target.fragment)
+			order, ok := playOrders[src]
+			if !ok {
+				order = len(playOrders) + 1
+				playOrders[src] = order
+			}
+			nextID++
+			points = append(points, ncxNavPoint{
+				ID:        fmt.Sprintf("navPoint-%d", nextID),
+				PlayOrder: order,
+				NavLabel:  ncxNavLabel{Text: entry.title},
+				Content:   ncxContent{Src: src},
+				Children:  buildPoints(entry.children, depth+1),
+			})
+		}
+		return points
 	}
-	if len(navPoints) == 0 {
-		navPoints = append(navPoints, ncxNavPoint{
-			ID:        "navPoint-1",
-			PlayOrder: 1,
-			NavLabel:  ncxNavLabel{Text: "Start"},
-			Content:   ncxContent{Src: "#"},
-		})
-	}
-
+	points := buildPoints(toc, 1)
 	ncx := ncxDocument{
 		Head: ncxHead{
-			Metas: []ncxMeta{{Name: "dtb:uid", Content: identifier}},
+			Metas: []ncxMeta{
+				{Name: "dtb:uid", Content: identifier},
+				{Name: "dtb:depth", Content: strconv.Itoa(maxDepth)},
+			},
 		},
-		DocTitle: ncxDocTitle{Text: metadata.Title},
-		NavMap:   ncxNavMap{NavPoints: navPoints},
+		DocTitle: ncxDocTitle{Text: title},
+		NavMap:   ncxNavMap{NavPoints: points},
 	}
 
 	b, err := xml.MarshalIndent(ncx, "", "  ")

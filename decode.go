@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -81,6 +82,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	opfDir := path.Dir(opfPath)
 	for i, it := range pkg.Manifest.Items {
 		href := cleanOPFRef(opfDir, it.Href)
+		if ref, err := url.Parse(it.Href); err == nil && ref.Path != "" {
+			decodedHref := cleanOPFRef(opfDir, ref.Path)
+			if _, exists := filesByName[decodedHref]; exists {
+				href = decodedHref
+			}
+		}
 		it.Href = href
 		pkg.Manifest.Items[i] = it
 		if prev, exists := manifestByID[it.ID]; exists {
@@ -182,16 +189,21 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		doc.Pages = append(doc.Pages, page)
 	}
 
-	// Preserve page structural semantics from the navigation document's
-	// landmarks, when one is available. The package document does not carry
-	// these semantics directly.
-	if landmarkTypes, err := parseNavigationLandmarkTypes(normalizedManifest, filesByName); err == nil {
-		for _, pg := range doc.Pages {
-			if pageType, ok := landmarkTypes[pg.Href]; ok {
-				pg.Type = pageType
+	// Landmarks supply page semantics independently of chapter navigation.
+	doc.sourceNav = navigationManifestHref(normalizedManifest)
+	if doc.sourceNav != "" {
+		if landmarkTypes, err := parseLandmarkTypes(filesByName[doc.sourceNav], doc.sourceNav); err == nil {
+			for _, pg := range doc.Pages {
+				if pageType, ok := landmarkTypes[pg.Href]; ok {
+					pg.Type = pageType
+				}
 			}
 		}
 	}
+	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == "application/x-dtbncx+xml" {
+		doc.sourceNCX = item.Href
+	}
+	doc.TOC = decodeTOC(doc, filesByName, addWarning)
 
 	// Mark cover page based on CoverAssetID.
 	if coverID := doc.Metadata.CoverAssetID; coverID != "" {
@@ -251,25 +263,15 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	return doc, nil
 }
 
-func parseNavigationLandmarkTypes(manifest []manifestItem, filesByName map[string]*zip.File) (map[string]PageType, error) {
+func navigationManifestHref(manifest []manifestItem) string {
 	for _, item := range manifest {
-		isNav := false
 		for _, property := range strings.Fields(item.Properties) {
 			if strings.EqualFold(property, "nav") {
-				isNav = true
-				break
+				return item.Href
 			}
 		}
-		if !isNav {
-			continue
-		}
-		file, ok := filesByName[item.Href]
-		if !ok {
-			return nil, ErrAssetNotFound
-		}
-		return parseLandmarkTypes(file, item.Href)
 	}
-	return nil, nil
+	return ""
 }
 
 func parseLandmarkTypes(file *zip.File, navHref string) (map[string]PageType, error) {
@@ -309,13 +311,10 @@ func parseLandmarkTypes(file *zip.File, navHref string) (map[string]PageType, er
 			if semantic == "" || !isLocalAssetRef(href) {
 				continue
 			}
-			if fragment := strings.IndexByte(href, '#'); fragment >= 0 {
-				href = href[:fragment]
-			}
-			if href == "" {
+			resolved, _ := localPublicationTarget(navHref, href)
+			if resolved == "" {
 				continue
 			}
-			resolved := cleanOPFRef(path.Dir(navHref), href)
 			if _, exists := types[resolved]; !exists {
 				types[resolved] = PageType(semantic)
 			}
