@@ -38,7 +38,10 @@ type Document struct {
 	Warnings   []string
 }
 
-// Metadata represents OPF metadata values used by this package.
+// Metadata represents the values [Decode] and [Encode] support in an OPF
+// package document. The optional Dublin Core slices preserve the order and
+// duplicates within each element type. The optional fields below store text
+// values only. Values containing only ASCII whitespace are omitted.
 type Metadata struct {
 	Title                string
 	TitleFileAs          string
@@ -52,6 +55,18 @@ type Metadata struct {
 	BookType             string
 	EBPAJGuideVersion    string
 	KADOKAWAVersion      string
+
+	Publishers   []string // dc:publisher, entities that make the publication available.
+	Descriptions []string // dc:description, descriptions of the publication.
+	Subjects     []string // dc:subject, topics or keywords.
+	Rights       []string // dc:rights, rights statements.
+	Contributors []string // dc:contributor, names of secondary contributors.
+	// PublicationDate is the single dc:date value for the publication.
+	// Use an ISO 8601 date string, which can have reduced precision such as
+	// "2026" or "2026-12". An empty value leaves the publication date unset.
+	// If an input has multiple dates, [Decode] keeps the first nonblank value.
+	// [Encode] generates dcterms:modified independently.
+	PublicationDate string
 }
 
 // Creator represents a dc:creator entry with optional phonetic sort key.
