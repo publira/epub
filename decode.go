@@ -15,7 +15,10 @@ import (
 	"strings"
 )
 
-const mimeTypeValue = "application/epub+zip"
+const (
+	mimeTypeValue = "application/epub+zip"
+	ncxMediaType  = "application/x-dtbncx+xml"
+)
 
 var viewportPattern = regexp.MustCompile(`(?i)width\s*=\s*([0-9]+)\s*,\s*height\s*=\s*([0-9]+)`)
 
@@ -105,6 +108,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		normalizedManifest = append(normalizedManifest, it)
 	}
 
+	// Creating the assets below reads every file to compute its checksum, so
+	// check the limits first.
+	if err := validateMarkupLimits(pkg, normalizedManifest, manifestByID, filesByName, cfg); err != nil {
+		return nil, err
+	}
+
 	complianceWarnings, err := validateCompliance(cfg.compliance, fileSet, manifestByHref, filesByName)
 	if err != nil {
 		return nil, err
@@ -174,7 +183,6 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		doc.Assets[item.Href] = asset
 	}
 
-	var spineMarkupSize uint64
 	for i, ref := range pkg.Spine.Itemrefs {
 		item, ok := manifestByID[ref.IDRef]
 		if !ok {
@@ -182,20 +190,6 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		}
 		page := &Page{Order: i, AssetID: item.ID, Href: item.Href, Spread: spreadFromProperties(ref.Properties)}
 		if doc.IsPrePaginated() && strings.Contains(item.MediaType, "xhtml") {
-			// The asset loop above confirmed that the archive has the file.
-			f := filesByName[item.Href]
-			if err := validateMarkupFileSize(f, item.Href, cfg); err != nil {
-				return nil, err
-			}
-			size := f.UncompressedSize64
-			if cfg.maxSpineMarkupSize > 0 && size > uint64(cfg.maxSpineMarkupSize)-spineMarkupSize {
-				return nil, &DecodeError{
-					Path: item.Href,
-					Rule: "max-spine-markup-size",
-					Err:  &MaxSpineMarkupSizeExceededError{Limit: cfg.maxSpineMarkupSize, Actual: spineMarkupSize + size},
-				}
-			}
-			spineMarkupSize += size
 			width, height, err := readViewport(filesByName, item.Href)
 			if err != nil {
 				return nil, err
@@ -209,9 +203,6 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	// Landmarks supply page semantics independently of chapter navigation.
 	doc.sourceNav = navigationManifestHref(normalizedManifest)
 	if doc.sourceNav != "" {
-		if err := validateMarkupFileSize(filesByName[doc.sourceNav], doc.sourceNav, cfg); err != nil {
-			return nil, err
-		}
 		if landmarkTypes, err := parseLandmarkTypes(filesByName[doc.sourceNav], doc.sourceNav); err == nil {
 			for _, pg := range doc.Pages {
 				if pageType, ok := landmarkTypes[pg.Href]; ok {
@@ -220,13 +211,10 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 			}
 		}
 	}
-	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == "application/x-dtbncx+xml" {
+	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == ncxMediaType {
 		doc.sourceNCX = item.Href
 	}
-	doc.TOC, err = decodeTOC(doc, filesByName, cfg, warn)
-	if err != nil {
-		return nil, err
-	}
+	doc.TOC = decodeTOC(doc, filesByName, warn)
 
 	// Mark cover page based on CoverAssetID.
 	if coverID := doc.Metadata.CoverAssetID; coverID != "" {
@@ -676,6 +664,47 @@ func validateMarkupFileSize(f *zip.File, name string, cfg decodeConfig) error {
 			Rule: "max-markup-file-size",
 			Err:  &MaxMarkupFileSizeExceededError{Name: name, Limit: cfg.maxMarkupFileSize, Actual: f.UncompressedSize64},
 		}
+	}
+	return nil
+}
+
+// validateMarkupLimits checks the files that Decode parses after the package
+// document. It leaves missing files and unknown spine IDs to the later checks.
+func validateMarkupLimits(pkg *packageXML, manifest []manifestItem, byID map[string]manifestItem, files map[string]*zip.File, cfg decodeConfig) error {
+	navigation := []string{navigationManifestHref(manifest)}
+	if item, ok := byID[pkg.Spine.TOC]; ok && item.MediaType == ncxMediaType {
+		navigation = append(navigation, item.Href)
+	}
+	for _, href := range navigation {
+		if f := files[href]; f != nil {
+			if err := validateMarkupFileSize(f, href, cfg); err != nil {
+				return err
+			}
+		}
+	}
+
+	if parseLayoutType(pkg.Metadata.Meta) != LayoutPrePaginated {
+		return nil
+	}
+	var total uint64
+	for _, ref := range pkg.Spine.Itemrefs {
+		item := byID[ref.IDRef]
+		f := files[item.Href]
+		if f == nil || !strings.Contains(item.MediaType, "xhtml") {
+			continue
+		}
+		if err := validateMarkupFileSize(f, item.Href, cfg); err != nil {
+			return err
+		}
+		size := f.UncompressedSize64
+		if cfg.maxSpineMarkupSize > 0 && size > uint64(cfg.maxSpineMarkupSize)-total {
+			return &DecodeError{
+				Path: item.Href,
+				Rule: "max-spine-markup-size",
+				Err:  &MaxSpineMarkupSizeExceededError{Limit: cfg.maxSpineMarkupSize, Actual: total + size},
+			}
+		}
+		total += size
 	}
 	return nil
 }

@@ -130,6 +130,33 @@ func TestDecode_WithMaxSpineMarkupSize(t *testing.T) {
 	}
 }
 
+// A page whose content does not match its checksum cannot be read without an
+// error, so a limit error shows that Decode did not read it.
+func TestDecode_ChecksMarkupLimitsBeforeReading(t *testing.T) {
+	const viewport = `content="width=10, height=20"`
+	for _, large := range []string{"nav.xhtml", "toc.ncx", "page.xhtml"} {
+		t.Run(large, func(t *testing.T) {
+			src := markupEPUB(t, "pre-paginated", large)
+			raw := make([]byte, src.Size())
+			if _, err := src.ReadAt(raw, 0); err != nil {
+				t.Fatal(err)
+			}
+			raw = bytes.Replace(raw, []byte(viewport), []byte(strings.Replace(viewport, "10", "11", 1)), 1)
+			data := bytes.NewReader(raw)
+
+			if _, err := epub.Decode(data, data.Size()); !errors.Is(err, zip.ErrChecksum) {
+				t.Fatalf("error without limits = %v, want %v", err, zip.ErrChecksum)
+			}
+			if _, err := epub.Decode(data, data.Size(), epub.WithMaxMarkupFileSize(1000)); !errors.Is(err, &epub.MaxMarkupFileSizeExceededError{}) {
+				t.Fatalf("error = %v, want MaxMarkupFileSizeExceededError", err)
+			}
+			if _, err := epub.Decode(data, data.Size(), epub.WithMaxSpineMarkupSize(500)); !errors.Is(err, &epub.MaxSpineMarkupSizeExceededError{}) {
+				t.Fatalf("error = %v, want MaxSpineMarkupSizeExceededError", err)
+			}
+		})
+	}
+}
+
 func ExampleWithMaxMarkupFileSize() {
 	epubData := minimalValidEPUB()
 

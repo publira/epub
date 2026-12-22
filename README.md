@@ -137,7 +137,7 @@ doc, err := epub.Decode(f, size,
 `WithMaxMarkupFileSize` applies to each parsed file, and `WithMaxSpineMarkupSize`
 to the total page markup read for the spine. `Decode` returns
 `MaxMarkupFileSizeExceededError` or `MaxSpineMarkupSizeExceededError` before it
-reads a file that exceeds a limit. It reads the pages of fixed-layout publications
+reads the markup that exceeds a limit. It reads the pages of fixed-layout publications
 only, so check `Asset.Size` before reading reflowable pages yourself or calling
 `Document.ExtractReferencedImagesFromSpine`.
 
