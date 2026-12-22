@@ -335,7 +335,8 @@ func (d *Document) addPageWithAsset(r io.ReaderAt, size int64, spread string, pa
 
 // SetCover adds a cover image asset and its wrapper page, marking it as the cover
 // in both the metadata (properties="cover-image") and the spine (PageTypeCover).
-// The cover page is inserted at the beginning of Pages (Order 0).
+// The cover page is inserted at the beginning of Pages (Order 0). Use
+// [Document.AddCoverPageWithAsset] to keep the position it is added at.
 func (d *Document) SetCover(r io.ReaderAt, size int64) (*Page, *Asset, error) {
 	return d.setCover(r, size, image.Point{})
 }
@@ -351,13 +352,41 @@ func (d *Document) SetCoverWithViewport(r io.ReaderAt, size int64, width, height
 	return d.setCover(r, size, viewport)
 }
 
+// AddCoverPageWithAsset is like [Document.AddPageWithAsset] and marks the page
+// as the cover in the same way as [Document.SetCover]. The page stays at the end
+// of Pages, so use it when a later page of the reading order is the cover.
+// A document has one cover, so call either this method or [Document.SetCover],
+// and only once.
+func (d *Document) AddCoverPageWithAsset(r io.ReaderAt, size int64, spread string) (*Page, *Asset, error) {
+	return d.addCoverPage(r, size, spread, image.Point{})
+}
+
+// AddCoverPageWithAssetViewport is like [Document.AddCoverPageWithAsset] with an
+// explicit viewport. It uses the same layout, dimension, and image-fitting rules
+// as [Document.AddPageWithAssetViewport].
+func (d *Document) AddCoverPageWithAssetViewport(r io.ReaderAt, size int64, width, height int, spread string) (*Page, *Asset, error) {
+	viewport := image.Pt(width, height)
+	if err := d.validateFixedLayoutViewport(viewport); err != nil {
+		return nil, nil, err
+	}
+	return d.addCoverPage(r, size, spread, viewport)
+}
+
+func (d *Document) addCoverPage(r io.ReaderAt, size int64, spread string, viewport image.Point) (*Page, *Asset, error) {
+	page, asset, err := d.addPageWithAsset(r, size, spread, PageTypeCover, viewport)
+	if err != nil {
+		return nil, nil, err
+	}
+	d.Metadata.CoverAssetID = asset.ID
+	return page, asset, nil
+}
+
 func (d *Document) setCover(r io.ReaderAt, size int64, viewport image.Point) (*Page, *Asset, error) {
-	page, asset, err := d.addPageWithAsset(r, size, "center", PageTypeCover, viewport)
+	page, asset, err := d.addCoverPage(r, size, "center", viewport)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	d.Metadata.CoverAssetID = asset.ID
 	// Move cover page to front of Pages.
 	if len(d.Pages) > 1 {
 		last := len(d.Pages) - 1
