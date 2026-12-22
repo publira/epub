@@ -279,3 +279,106 @@ func (e *InvalidColorSpaceError) Is(target error) bool {
 	_, ok := target.(*InvalidColorSpaceError)
 	return ok
 }
+
+// XHTMLFileSizeTooLargeError is returned when XHTML file size exceeds the limit.
+type XHTMLFileSizeTooLargeError struct {
+	Href   string
+	Limit  int64
+	Actual int64
+}
+
+func (e *XHTMLFileSizeTooLargeError) Error() string {
+	if e == nil || e.Href == "" {
+		return "XHTML file size exceeds limit"
+	}
+	return fmt.Sprintf("XHTML file %q size exceeds limit: %d > %d bytes", e.Href, e.Actual, e.Limit)
+}
+
+func (e *XHTMLFileSizeTooLargeError) Is(target error) bool {
+	_, ok := target.(*XHTMLFileSizeTooLargeError)
+	return ok
+}
+
+// InvalidAssetPathError is returned when an asset is outside the directories a profile allows.
+type InvalidAssetPathError struct {
+	Href string
+}
+
+func (e *InvalidAssetPathError) Error() string {
+	if e == nil || e.Href == "" {
+		return errInvalidDirectoryLayout.Error()
+	}
+	return fmt.Sprintf("asset path %q must be under item/xhtml, item/image, or item/style", e.Href)
+}
+
+func (e *InvalidAssetPathError) Is(target error) bool {
+	_, ok := target.(*InvalidAssetPathError)
+	return ok
+}
+
+// InvalidImageNameError is returned when an image path breaks the naming rules of a profile.
+type InvalidImageNameError struct {
+	Href   string
+	Reason string // Completes the message after the path, such as "does not match the naming rules".
+}
+
+func (e *InvalidImageNameError) Error() string {
+	if e == nil || e.Href == "" {
+		return "invalid image name"
+	}
+	if e.Reason == "" {
+		return fmt.Sprintf("image path %q does not match the naming rules", e.Href)
+	}
+	return fmt.Sprintf("image path %q %s", e.Href, e.Reason)
+}
+
+func (e *InvalidImageNameError) Is(target error) bool {
+	_, ok := target.(*InvalidImageNameError)
+	return ok
+}
+
+// DuplicateManifestIDError reports a manifest item that [Decode] ignored
+// because an earlier item uses the same ID.
+type DuplicateManifestIDError struct {
+	ID          string
+	Href        string // The ignored item.
+	DefinedHref string // The item in use.
+}
+
+func (e *DuplicateManifestIDError) Error() string {
+	return fmt.Sprintf("duplicate manifest id %q: href %q ignored (already defined as %q)", e.ID, e.Href, e.DefinedHref)
+}
+
+// DuplicateManifestHrefError reports a manifest item that [Decode] ignored
+// because an earlier item refers to the same file.
+type DuplicateManifestHrefError struct {
+	Href      string
+	ID        string // The ignored item.
+	DefinedID string // The item in use.
+}
+
+func (e *DuplicateManifestHrefError) Error() string {
+	return fmt.Sprintf("duplicate manifest href %q: id %q ignored (already defined as %q)", e.Href, e.ID, e.DefinedID)
+}
+
+// UndeclaredFileError reports a file in the archive that the manifest does not declare.
+type UndeclaredFileError struct {
+	Name string
+}
+
+func (e *UndeclaredFileError) Error() string {
+	return fmt.Sprintf("archive file %q is not declared in manifest", e.Name)
+}
+
+// UnreadableTOCError reports a navigation document or NCX whose table of
+// contents [Decode] could not read. Err holds the cause.
+type UnreadableTOCError struct {
+	Href string
+	Err  error
+}
+
+func (e *UnreadableTOCError) Error() string {
+	return fmt.Sprintf("could not read table of contents in %q: %v", e.Href, e.Err)
+}
+
+func (e *UnreadableTOCError) Unwrap() error { return e.Err }

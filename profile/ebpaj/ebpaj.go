@@ -62,7 +62,9 @@ func (v *validator) ValidateAsset(href string, asset *epub.Asset) []error {
 	if strings.HasPrefix(mt, "image/") {
 		// Image naming.
 		if !imageNamePattern.MatchString(href) {
-			errs = append(errs, fmt.Errorf("image path %q must follow item/image/p-000.(jpg|png) format", href))
+			errs = append(errs, &epub.InvalidImageNameError{
+				Href: href, Reason: "must follow item/image/p-000.(jpg|png) format",
+			})
 		}
 
 		// Image file size.
@@ -83,6 +85,11 @@ func (v *validator) ValidateAsset(href string, asset *epub.Asset) []error {
 			errs = append(errs, &epub.ValidationWarningError{
 				Message: fmt.Sprintf("XHTML file %s exceeds 256KB (%s), may cause RS performance issues",
 					href, formatBytes(int64(asset.Size))),
+				Err: &epub.XHTMLFileSizeTooLargeError{
+					Href:   href,
+					Limit:  maxXHTMLFileSize,
+					Actual: int64(asset.Size),
+				},
 			})
 		}
 	}
@@ -93,7 +100,7 @@ func (v *validator) ValidateAsset(href string, asset *epub.Asset) []error {
 func validateDirectoryRule(href string) error {
 	dir := path.Dir(href)
 	if dir == "." {
-		return fmt.Errorf("asset path %q must be under item/xhtml, item/image, or item/style", href)
+		return &epub.InvalidAssetPathError{Href: href}
 	}
 	if dir == "item" {
 		return nil
@@ -101,7 +108,7 @@ func validateDirectoryRule(href string) error {
 	if strings.HasPrefix(href, "item/xhtml/") || strings.HasPrefix(href, "item/image/") || strings.HasPrefix(href, "item/style/") {
 		return nil
 	}
-	return fmt.Errorf("asset path %q must be under item/xhtml, item/image, or item/style", href)
+	return &epub.InvalidAssetPathError{Href: href}
 }
 
 func validateImageSpecs(href string, asset *epub.Asset) []error {

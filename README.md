@@ -95,6 +95,30 @@ labels, nesting, target pages, fragments, and source order. A missing, external,
 or non-spine link is omitted if it has no usable children. If it has usable
 children and a title, it becomes an unlinked heading.
 
+## Classifying findings
+
+Findings have types, so callers can choose their own message for each rule
+without reading the English text. Rely on the types, since the message text can
+change between releases.
+
+- Every finding from a validator in `profile/*` matches one of
+  `InvalidAssetPathError`, `InvalidImageNameError`, `ImageFileSizeTooLargeError`,
+  `ImagePixelCountExceededError`, `ProgressiveJPEGNotAllowedError`, and
+  `XHTMLFileSizeTooLargeError` with `errors.As`. A non-fatal finding also matches
+  `ValidationWarningError`.
+- `Document.WarningErrors` describes the entries of `Document.Warnings` in the
+  same order, as `DuplicateManifestIDError`, `DuplicateManifestHrefError`,
+  `UndeclaredFileError`, `UnreadableTOCError`, or the finding of a validator.
+
+```go
+for _, warning := range doc.WarningErrors {
+	var undeclared *epub.UndeclaredFileError
+	if errors.As(warning, &undeclared) {
+		log.Printf("%s is missing from the manifest", undeclared.Name)
+	}
+}
+```
+
 ## Demo CLI
 
 The CLI lives under [cmd/epub](cmd/epub) and has its own documentation:

@@ -46,6 +46,9 @@ label that predates this rule is a leftover, not a precedent.
   a sentinel in `errors.go` covers the condition, `Is(error) bool`, so callers can match
   with `errors.Is`. Structural failures from `Decode` are wrapped in a `DecodeError`
   carrying `Path` and `Rule` so the caller learns which file broke which rule.
+- Give every validator finding and decode warning an error type as well, wrapped in
+  `ValidationWarningError.Err` when a profile treats it as a warning. Callers classify
+  findings by type, not by message text.
 - Options follow the `DecodeOption` / `EncodeOption` / `Option` trio in `option.go`. Add a
   knob as a `With*` function returning the narrowest of the three that fits, not as a new
   exported struct field.

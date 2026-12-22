@@ -5,6 +5,7 @@ package epub_test
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -55,6 +56,38 @@ func ExampleWithValidator_warnings() {
 	}
 	// Output:
 	// no warnings
+}
+
+func ExampleWithValidator_classify() {
+	validator := kadokawa.New()
+	for _, asset := range []struct {
+		href  string
+		asset *epub.Asset
+	}{
+		{"style.css", &epub.Asset{MimeType: "text/css"}},
+		{"item/image/1.png", &epub.Asset{MimeType: "image/png"}},
+		{"item/xhtml/p-001.xhtml", &epub.Asset{MimeType: "application/xhtml+xml", Size: 300 * 1024}},
+	} {
+		for _, finding := range validator.ValidateAsset(asset.href, asset.asset) {
+			severity := "error"
+			if _, ok := errors.AsType[*epub.ValidationWarningError](finding); ok {
+				severity = "warning"
+			}
+			if _, ok := errors.AsType[*epub.InvalidAssetPathError](finding); ok {
+				fmt.Println(severity, "asset path")
+			}
+			if _, ok := errors.AsType[*epub.InvalidImageNameError](finding); ok {
+				fmt.Println(severity, "image name")
+			}
+			if tooLarge, ok := errors.AsType[*epub.XHTMLFileSizeTooLargeError](finding); ok {
+				fmt.Println(severity, "XHTML size over", tooLarge.Limit)
+			}
+		}
+	}
+	// Output:
+	// error asset path
+	// error image name
+	// warning XHTML size over 262144
 }
 
 func ExampleWithValidator_encode() {

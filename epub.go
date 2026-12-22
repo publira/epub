@@ -36,7 +36,14 @@ type Document struct {
 	Layout     LayoutType
 	Pages      []*Page
 	Assets     map[string]*Asset
-	Warnings   []string
+	// Warnings holds the messages of the issues that [Decode] tolerated.
+	Warnings []string
+	// WarningErrors describes the same issues as Warnings, in the same order.
+	// Use [errors.As] to classify them: [DuplicateManifestIDError],
+	// [DuplicateManifestHrefError], [UndeclaredFileError],
+	// [UnreadableTOCError], or whatever a [Validator] returned. Rely on these
+	// types, since the message text can change between releases.
+	WarningErrors []error
 	// TOC is the chapter navigation tree. An empty TOC makes [Encode]
 	// generate one entry per page, using [Page.Title] or a page number.
 	TOC []TOCEntry
