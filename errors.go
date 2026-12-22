@@ -190,6 +190,43 @@ func (e *MaxIndividualAssetSizeExceededError) Is(target error) bool {
 	return ok
 }
 
+// MaxMarkupFileSizeExceededError is returned when a file that [Decode] parses exceeds the configured limit.
+type MaxMarkupFileSizeExceededError struct {
+	Name   string
+	Limit  int64
+	Actual uint64
+}
+
+func (e *MaxMarkupFileSizeExceededError) Error() string {
+	if e == nil {
+		return "markup file size exceeds configured limit"
+	}
+	return fmt.Sprintf("markup file size exceeds configured limit for %q: actual=%d limit=%d", e.Name, e.Actual, e.Limit)
+}
+
+func (e *MaxMarkupFileSizeExceededError) Is(target error) bool {
+	_, ok := target.(*MaxMarkupFileSizeExceededError)
+	return ok
+}
+
+// MaxSpineMarkupSizeExceededError is returned when the page markup that [Decode] reads for the spine exceeds the configured limit.
+type MaxSpineMarkupSizeExceededError struct {
+	Limit  int64
+	Actual uint64 // The total up to and including the page that exceeded the limit.
+}
+
+func (e *MaxSpineMarkupSizeExceededError) Error() string {
+	if e == nil {
+		return "total spine markup size exceeds configured limit"
+	}
+	return fmt.Sprintf("total spine markup size exceeds configured limit: actual=%d limit=%d", e.Actual, e.Limit)
+}
+
+func (e *MaxSpineMarkupSizeExceededError) Is(target error) bool {
+	_, ok := target.(*MaxSpineMarkupSizeExceededError)
+	return ok
+}
+
 // DecodeError represents an error that occurred during the decoding of an EPUB file, including the path where the error occurred and the underlying error.
 type DecodeError struct {
 	Path string

@@ -126,6 +126,28 @@ for _, warning := range doc.WarningErrors {
 }
 ```
 
+## Limiting input size
+
+`WithMaxAssetCount`, `WithMaxIndividualAssetSize`, and
+`WithMaxTotalUncompressedSize` bound the whole archive, so they have to leave room
+for images. Two more options bound the markup that `Decode` parses, which is
+normally much smaller:
+
+```go
+doc, err := epub.Decode(f, size,
+	epub.WithMaxIndividualAssetSize(64<<20),
+	epub.WithMaxMarkupFileSize(1<<20),
+	epub.WithMaxSpineMarkupSize(16<<20),
+)
+```
+
+`WithMaxMarkupFileSize` applies to each parsed file, and `WithMaxSpineMarkupSize`
+to the total page markup read for the spine. `Decode` returns
+`MaxMarkupFileSizeExceededError` or `MaxSpineMarkupSizeExceededError` before it
+reads the markup that exceeds a limit. It reads the pages of fixed-layout publications
+only, so check `Asset.Size` before reading reflowable pages yourself or calling
+`Document.ExtractReferencedImagesFromSpine`.
+
 ## Demo CLI
 
 The CLI lives under [cmd/epub](cmd/epub) and has its own documentation:

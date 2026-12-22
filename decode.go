@@ -15,7 +15,10 @@ import (
 	"strings"
 )
 
-const mimeTypeValue = "application/epub+zip"
+const (
+	mimeTypeValue = "application/epub+zip"
+	ncxMediaType  = "application/x-dtbncx+xml"
+)
 
 var viewportPattern = regexp.MustCompile(`(?i)width\s*=\s*([0-9]+)\s*,\s*height\s*=\s*([0-9]+)`)
 
@@ -34,7 +37,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		return nil, err
 	}
 
-	if err := validateMimeType(zr); err != nil {
+	if err := validateMimeType(zr, cfg); err != nil {
 		return nil, err
 	}
 
@@ -46,12 +49,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		fileSet[name] = struct{}{}
 	}
 
-	opfPath, err := readOPFPath(filesByName)
+	opfPath, err := readOPFPath(filesByName, cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	pkg, err := readPackageXML(filesByName, opfPath)
+	pkg, err := readPackageXML(filesByName, opfPath, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +106,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		manifestByID[it.ID] = it
 		manifestByHref[href] = it
 		normalizedManifest = append(normalizedManifest, it)
+	}
+
+	// Creating the assets below reads every file to compute its checksum, so
+	// check the limits first.
+	if err := validateMarkupLimits(pkg, normalizedManifest, manifestByID, filesByName, cfg); err != nil {
+		return nil, err
 	}
 
 	complianceWarnings, err := validateCompliance(cfg.compliance, fileSet, manifestByHref, filesByName)
@@ -202,7 +211,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 			}
 		}
 	}
-	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == "application/x-dtbncx+xml" {
+	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == ncxMediaType {
 		doc.sourceNCX = item.Href
 	}
 	doc.TOC = decodeTOC(doc, filesByName, warn)
@@ -329,13 +338,16 @@ func parseLandmarkTypes(file *zip.File, navHref string) (map[string]PageType, er
 	}
 }
 
-func validateMimeType(zr *zip.Reader) error {
+func validateMimeType(zr *zip.Reader, cfg decodeConfig) error {
 	if len(zr.File) == 0 || zr.File[0].Name != "mimetype" {
 		return &DecodeError{Path: "mimetype", Rule: "mimetype-first", Err: ErrMimeTypeNotFirst}
 	}
 	f := zr.File[0]
 	if f.Method != zip.Store {
 		return &DecodeError{Path: "mimetype", Rule: "mimetype-compression", Err: ErrInvalidMimeType}
+	}
+	if err := validateMarkupFileSize(f, "mimetype", cfg); err != nil {
+		return err
 	}
 	rc, err := f.Open()
 	if err != nil {
@@ -352,10 +364,13 @@ func validateMimeType(zr *zip.Reader) error {
 	return nil
 }
 
-func readOPFPath(files map[string]*zip.File) (string, error) {
+func readOPFPath(files map[string]*zip.File, cfg decodeConfig) (string, error) {
 	container, ok := files["META-INF/container.xml"]
 	if !ok {
 		return "", &DecodeError{Path: "META-INF/container.xml", Rule: "container-file", Err: ErrContainerNotFound}
+	}
+	if err := validateMarkupFileSize(container, "META-INF/container.xml", cfg); err != nil {
+		return "", err
 	}
 	rc, err := container.Open()
 	if err != nil {
@@ -377,10 +392,13 @@ func readOPFPath(files map[string]*zip.File) (string, error) {
 	return opfPath, nil
 }
 
-func readPackageXML(files map[string]*zip.File, opfPath string) (*packageXML, error) {
+func readPackageXML(files map[string]*zip.File, opfPath string, cfg decodeConfig) (*packageXML, error) {
 	f, ok := files[opfPath]
 	if !ok {
 		return nil, &DecodeError{Path: opfPath, Rule: "opf-file", Err: ErrOPFNotFound}
+	}
+	if err := validateMarkupFileSize(f, opfPath, cfg); err != nil {
+		return nil, err
 	}
 	rc, err := f.Open()
 	if err != nil {
@@ -634,6 +652,60 @@ func validateResourceLimits(zr *zip.Reader, cfg decodeConfig) error {
 		}
 	}
 
+	return nil
+}
+
+// validateMarkupFileSize checks a file before Decode parses it. archive/zip
+// returns an error for a file that is larger than its declared size.
+func validateMarkupFileSize(f *zip.File, name string, cfg decodeConfig) error {
+	if cfg.maxMarkupFileSize > 0 && f.UncompressedSize64 > uint64(cfg.maxMarkupFileSize) {
+		return &DecodeError{
+			Path: name,
+			Rule: "max-markup-file-size",
+			Err:  &MaxMarkupFileSizeExceededError{Name: name, Limit: cfg.maxMarkupFileSize, Actual: f.UncompressedSize64},
+		}
+	}
+	return nil
+}
+
+// validateMarkupLimits checks the files that Decode parses after the package
+// document. It leaves missing files and unknown spine IDs to the later checks.
+func validateMarkupLimits(pkg *packageXML, manifest []manifestItem, byID map[string]manifestItem, files map[string]*zip.File, cfg decodeConfig) error {
+	navigation := []string{navigationManifestHref(manifest)}
+	if item, ok := byID[pkg.Spine.TOC]; ok && item.MediaType == ncxMediaType {
+		navigation = append(navigation, item.Href)
+	}
+	for _, href := range navigation {
+		if f := files[href]; f != nil {
+			if err := validateMarkupFileSize(f, href, cfg); err != nil {
+				return err
+			}
+		}
+	}
+
+	if parseLayoutType(pkg.Metadata.Meta) != LayoutPrePaginated {
+		return nil
+	}
+	var total uint64
+	for _, ref := range pkg.Spine.Itemrefs {
+		item := byID[ref.IDRef]
+		f := files[item.Href]
+		if f == nil || !strings.Contains(item.MediaType, "xhtml") {
+			continue
+		}
+		if err := validateMarkupFileSize(f, item.Href, cfg); err != nil {
+			return err
+		}
+		size := f.UncompressedSize64
+		if cfg.maxSpineMarkupSize > 0 && size > uint64(cfg.maxSpineMarkupSize)-total {
+			return &DecodeError{
+				Path: item.Href,
+				Rule: "max-spine-markup-size",
+				Err:  &MaxSpineMarkupSizeExceededError{Limit: cfg.maxSpineMarkupSize, Actual: total + size},
+			}
+		}
+		total += size
+	}
 	return nil
 }
 

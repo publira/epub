@@ -223,7 +223,7 @@ func writePackageAndAssets(zw *zip.Writer, doc *Document, toc []resolvedTOCEntry
 	}
 	items = append(items, manifestItem{ID: navID, Href: publicationLink(opfPath, navPath, ""), MediaType: "application/xhtml+xml", Properties: "nav"})
 	if cfg.generateLegacyTOC {
-		items = append(items, manifestItem{ID: ncxID, Href: publicationLink(opfPath, ncxPath, ""), MediaType: "application/x-dtbncx+xml"})
+		items = append(items, manifestItem{ID: ncxID, Href: publicationLink(opfPath, ncxPath, ""), MediaType: ncxMediaType})
 	}
 
 	spineItems := make([]spineItem, 0, len(doc.Pages))
