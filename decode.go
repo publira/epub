@@ -34,7 +34,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		return nil, err
 	}
 
-	if err := validateMimeType(zr); err != nil {
+	if err := validateMimeType(zr, cfg); err != nil {
 		return nil, err
 	}
 
@@ -46,12 +46,12 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		fileSet[name] = struct{}{}
 	}
 
-	opfPath, err := readOPFPath(filesByName)
+	opfPath, err := readOPFPath(filesByName, cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	pkg, err := readPackageXML(filesByName, opfPath)
+	pkg, err := readPackageXML(filesByName, opfPath, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +174,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		doc.Assets[item.Href] = asset
 	}
 
+	var spineMarkupSize uint64
 	for i, ref := range pkg.Spine.Itemrefs {
 		item, ok := manifestByID[ref.IDRef]
 		if !ok {
@@ -181,6 +182,20 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		}
 		page := &Page{Order: i, AssetID: item.ID, Href: item.Href, Spread: spreadFromProperties(ref.Properties)}
 		if doc.IsPrePaginated() && strings.Contains(item.MediaType, "xhtml") {
+			// The asset loop above confirmed that the archive has the file.
+			f := filesByName[item.Href]
+			if err := validateMarkupFileSize(f, item.Href, cfg); err != nil {
+				return nil, err
+			}
+			size := f.UncompressedSize64
+			if cfg.maxSpineMarkupSize > 0 && size > uint64(cfg.maxSpineMarkupSize)-spineMarkupSize {
+				return nil, &DecodeError{
+					Path: item.Href,
+					Rule: "max-spine-markup-size",
+					Err:  &MaxSpineMarkupSizeExceededError{Limit: cfg.maxSpineMarkupSize, Actual: spineMarkupSize + size},
+				}
+			}
+			spineMarkupSize += size
 			width, height, err := readViewport(filesByName, item.Href)
 			if err != nil {
 				return nil, err
@@ -194,6 +209,9 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	// Landmarks supply page semantics independently of chapter navigation.
 	doc.sourceNav = navigationManifestHref(normalizedManifest)
 	if doc.sourceNav != "" {
+		if err := validateMarkupFileSize(filesByName[doc.sourceNav], doc.sourceNav, cfg); err != nil {
+			return nil, err
+		}
 		if landmarkTypes, err := parseLandmarkTypes(filesByName[doc.sourceNav], doc.sourceNav); err == nil {
 			for _, pg := range doc.Pages {
 				if pageType, ok := landmarkTypes[pg.Href]; ok {
@@ -205,7 +223,10 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == "application/x-dtbncx+xml" {
 		doc.sourceNCX = item.Href
 	}
-	doc.TOC = decodeTOC(doc, filesByName, warn)
+	doc.TOC, err = decodeTOC(doc, filesByName, cfg, warn)
+	if err != nil {
+		return nil, err
+	}
 
 	// Mark cover page based on CoverAssetID.
 	if coverID := doc.Metadata.CoverAssetID; coverID != "" {
@@ -329,13 +350,16 @@ func parseLandmarkTypes(file *zip.File, navHref string) (map[string]PageType, er
 	}
 }
 
-func validateMimeType(zr *zip.Reader) error {
+func validateMimeType(zr *zip.Reader, cfg decodeConfig) error {
 	if len(zr.File) == 0 || zr.File[0].Name != "mimetype" {
 		return &DecodeError{Path: "mimetype", Rule: "mimetype-first", Err: ErrMimeTypeNotFirst}
 	}
 	f := zr.File[0]
 	if f.Method != zip.Store {
 		return &DecodeError{Path: "mimetype", Rule: "mimetype-compression", Err: ErrInvalidMimeType}
+	}
+	if err := validateMarkupFileSize(f, "mimetype", cfg); err != nil {
+		return err
 	}
 	rc, err := f.Open()
 	if err != nil {
@@ -352,10 +376,13 @@ func validateMimeType(zr *zip.Reader) error {
 	return nil
 }
 
-func readOPFPath(files map[string]*zip.File) (string, error) {
+func readOPFPath(files map[string]*zip.File, cfg decodeConfig) (string, error) {
 	container, ok := files["META-INF/container.xml"]
 	if !ok {
 		return "", &DecodeError{Path: "META-INF/container.xml", Rule: "container-file", Err: ErrContainerNotFound}
+	}
+	if err := validateMarkupFileSize(container, "META-INF/container.xml", cfg); err != nil {
+		return "", err
 	}
 	rc, err := container.Open()
 	if err != nil {
@@ -377,10 +404,13 @@ func readOPFPath(files map[string]*zip.File) (string, error) {
 	return opfPath, nil
 }
 
-func readPackageXML(files map[string]*zip.File, opfPath string) (*packageXML, error) {
+func readPackageXML(files map[string]*zip.File, opfPath string, cfg decodeConfig) (*packageXML, error) {
 	f, ok := files[opfPath]
 	if !ok {
 		return nil, &DecodeError{Path: opfPath, Rule: "opf-file", Err: ErrOPFNotFound}
+	}
+	if err := validateMarkupFileSize(f, opfPath, cfg); err != nil {
+		return nil, err
 	}
 	rc, err := f.Open()
 	if err != nil {
@@ -634,6 +664,19 @@ func validateResourceLimits(zr *zip.Reader, cfg decodeConfig) error {
 		}
 	}
 
+	return nil
+}
+
+// validateMarkupFileSize checks a file before Decode parses it. archive/zip
+// returns an error for a file that is larger than its declared size.
+func validateMarkupFileSize(f *zip.File, name string, cfg decodeConfig) error {
+	if cfg.maxMarkupFileSize > 0 && f.UncompressedSize64 > uint64(cfg.maxMarkupFileSize) {
+		return &DecodeError{
+			Path: name,
+			Rule: "max-markup-file-size",
+			Err:  &MaxMarkupFileSizeExceededError{Name: name, Limit: cfg.maxMarkupFileSize, Actual: f.UncompressedSize64},
+		}
+	}
 	return nil
 }
 

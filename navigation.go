@@ -126,7 +126,7 @@ func publicationLink(from, to, fragment string) string {
 	return ref.String()
 }
 
-func decodeTOC(doc *Document, files map[string]*zip.File, warn func(error)) []TOCEntry {
+func decodeTOC(doc *Document, files map[string]*zip.File, cfg decodeConfig, warn func(error)) ([]TOCEntry, error) {
 	pages := make(map[string]*Page, len(doc.Pages))
 	for _, page := range doc.Pages {
 		if pages[page.Href] == nil {
@@ -143,16 +143,19 @@ func decodeTOC(doc *Document, files map[string]*zip.File, warn func(error)) []TO
 		if source.href == "" {
 			continue
 		}
+		if err := validateMarkupFileSize(files[source.href], source.href, cfg); err != nil {
+			return nil, err
+		}
 		links, err := readTOCFile(files[source.href], source.read)
 		if err != nil {
 			warn(&UnreadableTOCError{Href: source.href, Err: err})
 			continue
 		}
 		if entries := decodeTOCLinks(links, source.href, pages); len(entries) != 0 {
-			return entries
+			return entries, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func readTOCFile(file *zip.File, read func(io.Reader) ([]tocLink, error)) ([]tocLink, error) {
