@@ -63,6 +63,13 @@ non-cover page with dimensions, or the cover in a cover-only publication.
 The existing `doc.AddPageWithAsset` and `doc.SetCover` methods continue to use
 the original image dimensions as the page viewport.
 
+## Cover position
+
+`doc.SetCover` and `doc.SetCoverWithViewport` move the cover to the front of the
+spine. When your own page order places the cover elsewhere, add it in its turn
+with `doc.AddCoverPageWithAsset` or `doc.AddCoverPageWithAssetViewport`. Both
+mark the page as the cover and keep it where it was added.
+
 ## Chapter navigation
 
 Set `Document.TOC` to add named chapter links to an image-based publication.
