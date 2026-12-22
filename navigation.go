@@ -6,7 +6,6 @@ import (
 	"archive/zip"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"path"
@@ -127,7 +126,7 @@ func publicationLink(from, to, fragment string) string {
 	return ref.String()
 }
 
-func decodeTOC(doc *Document, files map[string]*zip.File, warn func(string)) []TOCEntry {
+func decodeTOC(doc *Document, files map[string]*zip.File, warn func(error)) []TOCEntry {
 	pages := make(map[string]*Page, len(doc.Pages))
 	for _, page := range doc.Pages {
 		if pages[page.Href] == nil {
@@ -146,7 +145,7 @@ func decodeTOC(doc *Document, files map[string]*zip.File, warn func(string)) []T
 		}
 		links, err := readTOCFile(files[source.href], source.read)
 		if err != nil {
-			warn(fmt.Sprintf("could not read table of contents in %q: %v", source.href, err))
+			warn(&UnreadableTOCError{Href: source.href, Err: err})
 			continue
 		}
 		if entries := decodeTOCLinks(links, source.href, pages); len(entries) != 0 {

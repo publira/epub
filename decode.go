@@ -6,7 +6,6 @@ import (
 	"archive/zip"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"path"
@@ -68,7 +67,8 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	normalizedManifest := make([]manifestItem, 0, len(pkg.Manifest.Items))
 	warnings := make([]string, 0)
 	warningSet := make(map[string]struct{})
-	addWarning := func(msg string) {
+	warningErrors := make([]error, 0)
+	addWarning := func(msg string, err error) {
 		msg = strings.TrimSpace(msg)
 		if msg == "" {
 			return
@@ -78,7 +78,9 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		}
 		warningSet[msg] = struct{}{}
 		warnings = append(warnings, msg)
+		warningErrors = append(warningErrors, err)
 	}
+	warn := func(err error) { addWarning(err.Error(), err) }
 	opfDir := path.Dir(opfPath)
 	for i, it := range pkg.Manifest.Items {
 		href := cleanOPFRef(opfDir, it.Href)
@@ -91,11 +93,11 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		it.Href = href
 		pkg.Manifest.Items[i] = it
 		if prev, exists := manifestByID[it.ID]; exists {
-			addWarning(fmt.Sprintf("duplicate manifest id %q: href %q ignored (already defined as %q)", it.ID, it.Href, prev.Href))
+			warn(&DuplicateManifestIDError{ID: it.ID, Href: it.Href, DefinedHref: prev.Href})
 			continue
 		}
 		if prev, exists := manifestByHref[href]; exists {
-			addWarning(fmt.Sprintf("duplicate manifest href %q: id %q ignored (already defined as %q)", it.Href, it.ID, prev.ID))
+			warn(&DuplicateManifestHrefError{Href: it.Href, ID: it.ID, DefinedID: prev.ID})
 			continue
 		}
 		manifestByID[it.ID] = it
@@ -203,7 +205,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	if item, ok := manifestByID[pkg.Spine.TOC]; ok && item.MediaType == "application/x-dtbncx+xml" {
 		doc.sourceNCX = item.Href
 	}
-	doc.TOC = decodeTOC(doc, filesByName, addWarning)
+	doc.TOC = decodeTOC(doc, filesByName, warn)
 
 	// Mark cover page based on CoverAssetID.
 	if coverID := doc.Metadata.CoverAssetID; coverID != "" {
@@ -231,7 +233,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 			continue
 		}
 		if _, exists := manifestByHref[name]; !exists {
-			addWarning(fmt.Sprintf("archive file %q is not declared in manifest", name))
+			warn(&UndeclaredFileError{Name: name})
 		}
 	}
 
@@ -242,7 +244,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		for _, err := range v.ValidateDocument(doc) {
 			var w *ValidationWarningError
 			if errors.As(err, &w) {
-				addWarning(w.Message)
+				addWarning(w.Error(), err)
 			} else {
 				return nil, &DecodeError{Path: "", Rule: "validator", Err: err}
 			}
@@ -251,7 +253,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 			for _, err := range v.ValidateAsset(href, asset) {
 				var w *ValidationWarningError
 				if errors.As(err, &w) {
-					addWarning(w.Message)
+					addWarning(w.Error(), err)
 				} else {
 					return nil, &DecodeError{Path: href, Rule: "validator", Err: err}
 				}
@@ -259,6 +261,7 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		}
 	}
 	doc.Warnings = warnings
+	doc.WarningErrors = warningErrors
 
 	return doc, nil
 }

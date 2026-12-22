@@ -54,6 +54,11 @@ func (v *validator) ValidateAsset(href string, asset *epub.Asset) []error {
 			errs = append(errs, &epub.ValidationWarningError{
 				Message: fmt.Sprintf("image %q file size %s exceeds Kindle %s limit",
 					href, formatBytes(int64(asset.Size)), formatBytes(maxImageFileSizeKindle)),
+				Err: &epub.ImageFileSizeTooLargeError{
+					Href:   href,
+					Limit:  maxImageFileSizeKindle,
+					Actual: int64(asset.Size),
+				},
 			})
 		}
 
@@ -66,6 +71,11 @@ func (v *validator) ValidateAsset(href string, asset *epub.Asset) []error {
 			errs = append(errs, &epub.ValidationWarningError{
 				Message: fmt.Sprintf("XHTML file %s exceeds 256KB (%s), may cause RS performance issues",
 					href, formatBytes(int64(asset.Size))),
+				Err: &epub.XHTMLFileSizeTooLargeError{
+					Href:   href,
+					Limit:  maxXHTMLFileSize,
+					Actual: int64(asset.Size),
+				},
 			})
 		}
 	}
@@ -93,6 +103,7 @@ func validateImageSpecs(href string, asset *epub.Asset) []error {
 	if format == "jpeg" && isProgressiveJPEG(data) {
 		return []error{&epub.ValidationWarningError{
 			Message: fmt.Sprintf("image %q is a progressive JPEG, which is not supported by Kindle", href),
+			Err:     &epub.ProgressiveJPEGNotAllowedError{Href: href},
 		}}
 	}
 
