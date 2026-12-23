@@ -551,14 +551,17 @@ func buildNavigationDocument(doc *Document, toc []resolvedTOCEntry, navPath, cov
 				HeadingText: "Navigation",
 				Items:       navigationList(toc, navPath),
 			},
-			{
-				EpubType:    "landmarks",
-				ID:          "landmarks",
-				HeadingTag:  "h2",
-				HeadingText: "Landmarks",
-				Items:       buildLandmarkItems(doc, navPath, coverAssetID),
-			},
 		},
+	}
+	// A nav element needs at least one list item.
+	if landmarks := buildLandmarkItems(doc, navPath, coverAssetID); len(landmarks) > 0 {
+		navDoc.Sections = append(navDoc.Sections, navSection{
+			EpubType:    "landmarks",
+			ID:          "landmarks",
+			HeadingTag:  "h2",
+			HeadingText: "Landmarks",
+			Items:       landmarks,
+		})
 	}
 
 	b, err := xml.MarshalIndent(navDoc, "", "  ")
@@ -569,20 +572,21 @@ func buildNavigationDocument(doc *Document, toc []resolvedTOCEntry, navPath, cov
 }
 
 // buildLandmarkItems turns the page-level structural semantic into EPUB
-// landmarks. Explicit page semantics win; compatibility fallbacks ensure every
-// generated document still has cover and bodymatter landmarks.
+// landmarks. Explicit page semantics win; compatibility fallbacks add the cover
+// and bodymatter landmarks when a page can be their target. A landmark has to
+// link to a spine item, so one without a target page is left out.
 func buildLandmarkItems(doc *Document, navPath, coverAssetID string) []navListItem {
 	items := make([]navListItem, 0, len(doc.Pages)+2)
 	seen := make(map[string]struct{})
 	add := func(semantic, href, title string) {
-		semantic = strings.TrimSpace(semantic)
-		if semantic == "" {
+		semantic, href = strings.TrimSpace(semantic), strings.TrimSpace(href)
+		if semantic == "" || href == "" {
 			return
 		}
 		if _, exists := seen[semantic]; exists {
 			return
 		}
-		href = publicationLink(navPath, strings.TrimSpace(href), "")
+		href = publicationLink(navPath, href, "")
 		seen[semantic] = struct{}{}
 		items = append(items, navListItem{Anchor: navAnchor{EpubType: semantic, Href: href, Text: title}})
 	}
@@ -602,15 +606,11 @@ func buildLandmarkItems(doc *Document, navPath, coverAssetID string) []navListIt
 		add(string(PageTypeCover), resolveCoverPageHref(doc, coverAssetID), "Cover")
 	}
 	if _, exists := seen[string(PageTypeBodymatter)]; !exists {
-		bodyHref := ""
 		for _, page := range doc.Pages {
 			if page != nil && page.Type != PageTypeCover {
-				bodyHref = page.Href
+				add(string(PageTypeBodymatter), page.Href, "Body")
 				break
 			}
-		}
-		if bodyHref != "" {
-			add(string(PageTypeBodymatter), bodyHref, "Body")
 		}
 	}
 
