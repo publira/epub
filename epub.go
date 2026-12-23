@@ -41,8 +41,9 @@ type Document struct {
 	// WarningErrors describes the same issues as Warnings, in the same order.
 	// Use [errors.As] to classify them: [DuplicateManifestIDError],
 	// [DuplicateManifestHrefError], [UndeclaredFileError],
-	// [UnreadableTOCError], or whatever a [Validator] returned. Rely on these
-	// types, since the message text can change between releases.
+	// [UnreadableTOCError], or whatever a [Validator] or [WithCompliance]
+	// reported. Rely on these types, since the message text can change between
+	// releases.
 	WarningErrors []error
 	// TOC is the chapter navigation tree. An empty TOC makes [Encode]
 	// generate one entry per page, using [Page.Title] or a page number.

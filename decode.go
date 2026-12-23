@@ -118,6 +118,9 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 	if err != nil {
 		return nil, err
 	}
+	for _, warning := range complianceWarnings {
+		warn(warning)
+	}
 
 	title, titleID := primaryDCValue(pkg.Metadata.Titles)
 	identifier, identifierID := primaryIdentifier(pkg.Metadata.Identifiers, pkg.UniqueIdentifier)
@@ -160,7 +163,6 @@ func Decode(r io.ReaderAt, size int64, opts ...DecodeOption) (*Document, error) 
 		Layout:     parseLayoutType(pkg.Metadata.Meta),
 		Pages:      make([]*Page, 0, len(pkg.Spine.Itemrefs)),
 		Assets:     make(map[string]*Asset, len(normalizedManifest)),
-		Warnings:   append(warnings, *complianceWarnings...),
 	}
 
 	for _, item := range normalizedManifest {

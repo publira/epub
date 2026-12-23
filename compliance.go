@@ -30,12 +30,14 @@ const (
 	maxXHTMLFileSize       = 256 * 1024      // 256KB
 )
 
-func validateCompliance(level ComplianceLevel, files map[string]struct{}, manifest map[string]manifestItem, filesByName map[string]*zip.File) (*[]string, error) {
-	warnings := make([]string, 0)
+// validateCompliance checks the manifest files against level. It returns the
+// non-fatal findings as [ValidationWarningError] values.
+func validateCompliance(level ComplianceLevel, files map[string]struct{}, manifest map[string]manifestItem, filesByName map[string]*zip.File) ([]error, error) {
 	if level == LevelFlexible {
-		return &warnings, nil
+		return nil, nil
 	}
 
+	var warnings []error
 	for href, item := range manifest {
 		if _, ok := files[href]; !ok {
 			return nil, &DecodeError{Path: href, Rule: "manifest-physical-existence", Err: &ManifestPhysicalMissingError{Href: href}}
@@ -71,13 +73,19 @@ func validateCompliance(level ComplianceLevel, files map[string]struct{}, manife
 			zf := filesByName[href]
 			if zf != nil {
 				if zf.UncompressedSize64 > uint64(maxXHTMLFileSize) {
-					warning := "XHTML file " + href + " exceeds 256KB (" + formatBytes(int64(zf.UncompressedSize64)) + "), may cause RS performance issues"
-					warnings = append(warnings, warning)
+					warnings = append(warnings, &ValidationWarningError{
+						Message: "XHTML file " + href + " exceeds 256KB (" + formatBytes(int64(zf.UncompressedSize64)) + "), may cause RS performance issues",
+						Err: &XHTMLFileSizeTooLargeError{
+							Href:   href,
+							Limit:  maxXHTMLFileSize,
+							Actual: int64(zf.UncompressedSize64),
+						},
+					})
 				}
 			}
 		}
 	}
-	return &warnings, nil
+	return warnings, nil
 }
 
 // formatBytes formats bytes in human-readable format
@@ -329,13 +337,20 @@ func isProgressiveJPEG(data []byte) bool {
 
 // validateKindleImageSpecs checks Kindle-specific image constraints during decode.
 // Violations are returned as warnings, not errors.
-func validateKindleImageSpecs(zf *zip.File, href string) []string {
-	var warnings []string
+func validateKindleImageSpecs(zf *zip.File, href string) []error {
+	var warnings []error
 
 	// Check file size (5MB Kindle limit).
 	if zf.UncompressedSize64 > uint64(maxImageFileSizeKindle) {
-		warnings = append(warnings, fmt.Sprintf("image %q file size %s exceeds Kindle %s limit",
-			href, formatBytes(int64(zf.UncompressedSize64)), formatBytes(maxImageFileSizeKindle)))
+		warnings = append(warnings, &ValidationWarningError{
+			Message: fmt.Sprintf("image %q file size %s exceeds Kindle %s limit",
+				href, formatBytes(int64(zf.UncompressedSize64)), formatBytes(maxImageFileSizeKindle)),
+			Err: &ImageFileSizeTooLargeError{
+				Href:   href,
+				Limit:  maxImageFileSizeKindle,
+				Actual: int64(zf.UncompressedSize64),
+			},
+		})
 	}
 
 	// Open file to inspect JPEG encoding.
@@ -357,7 +372,10 @@ func validateKindleImageSpecs(zf *zip.File, href string) []string {
 
 	if format == "jpeg" {
 		if isProgressiveJPEG(data) {
-			warnings = append(warnings, fmt.Sprintf("image %q is a progressive JPEG, which is not supported by Kindle", href))
+			warnings = append(warnings, &ValidationWarningError{
+				Message: fmt.Sprintf("image %q is a progressive JPEG, which is not supported by Kindle", href),
+				Err:     &ProgressiveJPEGNotAllowedError{Href: href},
+			})
 		}
 	}
 

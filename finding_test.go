@@ -216,6 +216,79 @@ func TestDecodeWarningErrorsFromValidators(t *testing.T) {
 	}
 }
 
+func TestDecodeReportsComplianceWarnings(t *testing.T) {
+	const (
+		pageHref     = "item/xhtml/p-001.xhtml"
+		imageHref    = "item/image/p-001.jpg"
+		xhtmlMessage = "XHTML file " + pageHref + " exceeds 256KB (300.0KB), may cause RS performance issues"
+	)
+	image, err := jpegAsset(t, 1, 1, true).Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	progressive, err := io.ReadAll(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trailing bytes make the file exceed the size limit and leave it decodable.
+	largeProgressive := string(progressive) + string(make([]byte, 6<<20-len(progressive)))
+	largePage := "<html/>" + string(bytes.Repeat([]byte(" "), 300<<10-len("<html/>")))
+	page := `<item id="page" href="` + pageHref + `" media-type="application/xhtml+xml"/>`
+	spine := `<spine><itemref idref="page"/></spine>`
+
+	for _, tt := range []struct {
+		name     string
+		level    epub.ComplianceLevel
+		manifest string
+		files    [][2]string
+		want     map[string]func(error) bool
+	}{
+		{"flexible", epub.LevelFlexible, page, nil, nil},
+		{"EBPAJ", epub.LevelEBPAJ, page, nil, map[string]func(error) bool{xhtmlMessage: is[*epub.XHTMLFileSizeTooLargeError]}},
+		{"KADOKAWA", epub.LevelKADOKAWA, page, nil, map[string]func(error) bool{xhtmlMessage: is[*epub.XHTMLFileSizeTooLargeError]}},
+		{
+			"Kindle", epub.LevelKindle, page + `<item id="image" href="` + imageHref + `" media-type="image/jpeg"/>`,
+			[][2]string{{imageHref, largeProgressive}},
+			map[string]func(error) bool{
+				xhtmlMessage: is[*epub.XHTMLFileSizeTooLargeError],
+				`image "` + imageHref + `" file size 6.0MB exceeds Kindle 5.0MB limit`:              is[*epub.ImageFileSizeTooLargeError],
+				`image "` + imageHref + `" is a progressive JPEG, which is not supported by Kindle`: is[*epub.ProgressiveJPEGNotAllowedError],
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			files := append([][2]string{{pageHref, largePage}, {"extra.txt", "extra"}}, tt.files...)
+			data := archiveEPUB(t, tt.manifest, spine, files...)
+			check := func(options ...epub.DecodeOption) {
+				t.Helper()
+				doc, err := epub.Decode(bytes.NewReader(data), int64(len(data)), options...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The undeclared file adds one warning at every level.
+				if want := len(tt.want) + 1; len(doc.Warnings) != want || len(doc.WarningErrors) != want {
+					t.Fatalf("Warnings = %q, WarningErrors = %v, want %d entries each", doc.Warnings, doc.WarningErrors, want)
+				}
+				for message, matches := range tt.want {
+					i := slices.Index(doc.Warnings, message)
+					if i < 0 {
+						t.Errorf("Warnings = %q, want %q", doc.Warnings, message)
+						continue
+					}
+					if err := doc.WarningErrors[i]; err.Error() != message || !is[*epub.ValidationWarningError](err) || !matches(err) {
+						t.Errorf("WarningErrors[%d] = %#v, want the finding of %q", i, err, message)
+					}
+				}
+			}
+			check(epub.WithCompliance(tt.level))
+			if tt.level == epub.LevelKindle {
+				// The profile validator reports the same findings, once.
+				check(epub.WithCompliance(tt.level), epub.WithValidator(kindle.New()))
+			}
+		})
+	}
+}
+
 func TestDecodeFatalProfileFindingHasType(t *testing.T) {
 	page := `<item id="page" href="page.xhtml" media-type="application/xhtml+xml"/>`
 	data := archiveEPUB(t, page, `<spine><itemref idref="page"/></spine>`, [2]string{"page.xhtml", "<html/>"})
