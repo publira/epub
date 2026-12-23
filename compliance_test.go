@@ -235,13 +235,13 @@ func TestValidateCompliance_KindleImageSizeWarning(t *testing.T) {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 	found := false
-	for _, w := range *warnings {
-		if strings.Contains(w, "Kindle") && strings.Contains(w, "exceeds") {
+	for _, w := range warnings {
+		if strings.Contains(w.Error(), "Kindle") && strings.Contains(w.Error(), "exceeds") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected Kindle image size warning, got: %v", *warnings)
+		t.Fatalf("expected Kindle image size warning, got: %v", warnings)
 	}
 }
 
@@ -301,13 +301,13 @@ func TestValidateCompliance_KindleProgressiveJPEGWarning(t *testing.T) {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 	found := false
-	for _, w := range *warnings {
-		if strings.Contains(w, "progressive JPEG") && strings.Contains(w, "Kindle") {
+	for _, w := range warnings {
+		if strings.Contains(w.Error(), "progressive JPEG") && strings.Contains(w.Error(), "Kindle") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected Kindle progressive JPEG warning, got: %v", *warnings)
+		t.Fatalf("expected Kindle progressive JPEG warning, got: %v", warnings)
 	}
 }
 
@@ -337,8 +337,8 @@ func TestValidateCompliance_KindleNoWarningForSmallImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
-	if len(*warnings) != 0 {
-		t.Fatalf("expected no warnings for small valid image, got: %v", *warnings)
+	if len(warnings) != 0 {
+		t.Fatalf("expected no warnings for small valid image, got: %v", warnings)
 	}
 }
 
