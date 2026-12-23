@@ -57,6 +57,9 @@ type Document struct {
 // package document. The optional Dublin Core slices preserve the order and
 // duplicates within each element type. The optional fields below store text
 // values only. Values containing only ASCII whitespace are omitted.
+//
+// [Encode] uses the first image as the cover when CoverAssetID is empty, and
+// declares no cover image when CoverAssetID matches no asset.
 type Metadata struct {
 	Title                string
 	TitleFileAs          string

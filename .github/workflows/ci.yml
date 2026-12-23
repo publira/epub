@@ -83,6 +83,10 @@ jobs:
         if: matrix.go-version == 'stable'
         run: EPUB_RUN_EPUBCHECK=1 go test -count=1 -run '^TestEncodeChapterTOCEPUBCheck$' -v .
 
+      - name: Verify a publication without a cover with EPUBCheck
+        if: matrix.go-version == 'stable'
+        run: EPUB_RUN_EPUBCHECK=1 go test -count=1 -run '^TestEncodeWithoutCoverEPUBCheck$' -v .
+
       - name: Upload coverage artifact
         if: matrix.go-version == 'stable'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
