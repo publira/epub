@@ -1,6 +1,6 @@
 {
   "name": "epub",
-  "image": "ghcr.io/publira/base-images/publira-dev:2026.12.28@sha256:81f1d72dfd68fa95118aacc5a76163edd321fc0f1252099ddcbe74b30a1a0521",
+  "image": "ghcr.io/publira/base-images/publira-dev:2026.12.29@sha256:a5d97ba73d3e400bf46c077e79998eaf10fb276157e42807437bfc0cde6a8e1d",
   "features": {
     "ghcr.io/anthropics/devcontainer-features/claude-code:1.0.5": {}
   },
