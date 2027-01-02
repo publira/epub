@@ -27,5 +27,6 @@ jobs:
         with:
           version: "1.34.0"
           strict-collection: true
+          # Report findings as a failing check and annotate the PR.
           advanced-security: false
           annotations: true
